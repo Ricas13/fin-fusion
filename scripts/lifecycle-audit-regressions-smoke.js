@@ -102,7 +102,8 @@ function freeInactivitySafetyContract(){
   assert.match(inactivity,/GREATEST\([\s\S]*?fa\.starts_at[\s\S]*?ja\.created_at[\s\S]*?ja\.access_lane_changed_at[\s\S]*?automation_resume\.resumed_at/,'Free allocation must start at the newest real allocation boundary');
   assert.doesNotMatch(inactivity,/historical_first_playback_at|any_playback_history/,'legacy playback heuristics must not decide current allocation state');
   assert.doesNotMatch(inactivity,/noPlaybackDays|noPlaybackEligible/,'Free retention must not have a separate login/activity rule');
-  assert.match(inactivity,/LEAST\(COALESCE\(ph\.ended_at,ph\.last_seen_at\),NOW\(\)\)/,'rolling playback must count exact overlap with the rolling window');
+  assert.match(source('src/jellyfin/playback-accounting.js'),/LEAST\(COALESCE\(\$\{alias\}\.ended_at,\$\{alias\}\.last_seen_at\),NOW\(\)\)/,'rolling playback must count exact overlap with the rolling window');
+  assert.match(inactivity,/watchedSecondsInWindowSql\('ph'/,'Free retention must use the shared paused-aware watched-time expression');
 
   assert.match(lifecycle,/SAFE_UNCONFIGURED\s*=\s*Object\.freeze\(\{\s*enabled:\s*false,\s*dryRun:\s*true\s*\}\)/,'missing lifecycle configuration must fail closed');
   assert.equal(lifecyclePolicy.explicitlyConfigured({}),false,'empty lifecycle settings must not authorize destructive automation');

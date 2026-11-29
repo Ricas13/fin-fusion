@@ -187,8 +187,11 @@ assert.match(base, /ORDER BY s\.customer_id,s\.created_at DESC/, 'Free inactivit
 // not discard a whole session merely because it started just before the cutoff.
 assert.match(base, /MIN\(ph\.started_at\) FILTER \(\s*WHERE ph\.started_at>=allocation\.allocation_start_at/,'only playback that starts inside the current Free allocation may activate it');
 assert.match(base, /WHERE ph\.started_at>=allocation\.allocation_start_at/,'pre-allocation playback must stay excluded even when it overlaps the allocation boundary');
-assert.match(base, /LEAST\(COALESCE\(ph\.ended_at,ph\.last_seen_at\),NOW\(\)\)/);
-assert.match(base, /GREATEST\([\s\S]*?ph\.started_at[\s\S]*?COALESCE\(fa\.plan_free_playback_window_days,js\.free_playback_window_days,7\)/,'sessions must use the plan-owned rolling window with a safe legacy server fallback');
+// Exact-overlap arithmetic now lives in one shared definition that enforcement and display both use.
+const accountingSql = read('src/jellyfin/playback-accounting.js');
+assert.match(accountingSql, /LEAST\(COALESCE\(\$\{alias\}\.ended_at,\$\{alias\}\.last_seen_at\),NOW\(\)\)/, 'rolling playback must count exact overlap with the rolling window');
+assert.match(accountingSql, /GREATEST\(\$\{alias\}\.started_at,\$\{windowStartSql\}\)/, 'a session may only earn the part of itself inside the window');
+assert.match(base, /watchedSecondsInWindowSql\('ph',"NOW\(\)-\(COALESCE\(fa\.plan_free_playback_window_days,js\.free_playback_window_days,7\)/, 'enforcement must use the shared watched-time expression with the plan-owned rolling window and a safe legacy server fallback');
 assert.match(base, /EXISTS\([\s\S]*?active_playback_sessions[\s\S]*?aps\.jellyfin_account_id=ja\.id/, 'currently-playing protection must target the exact account');
 assert.match(base, /ph\.jellyfin_account_id=ja\.id[\s\S]*?ph\.jellyfin_account_id IS NULL[\s\S]*?ph\.access_lane_snapshot='free'[\s\S]*?ph\.access_lane_snapshot IS NULL/, 'Free playback must keep exact-account activity, retain unknown legacy orphan history conservatively, and exclude orphan rows known to belong to the paid lane');
 assert.doesNotMatch(base, /noPlaybackEligible|noPlaybackDays/, 'Free inactivity must have no login/activity timer');

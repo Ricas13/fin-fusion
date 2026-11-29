@@ -253,6 +253,7 @@ module.exports = {
       "node scripts/admin-owner-gating-security-db-smoke.js",
       "node scripts/bulk-extend-refund-termination-safety-db-smoke.js",
       "node scripts/free-account-lane-adoption-history-db-smoke.js",
+      "node scripts/free-playback-precision-db-smoke.js",
       "node scripts/transactional-email-smoke.js",
       "node scripts/automatic-free-downgrade-retry-db-smoke.js",
       "node scripts/end-current-jellyfin-plan-db-smoke.js",
