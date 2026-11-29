@@ -5,6 +5,7 @@ const {query}=require('../db');
 const csrf=require('../auth/csrf');
 const runtimeSettings=require('./runtime-settings');
 const readCursors=require('./operator-read-cursors');
+const reviewPolicy=require('../payments/past-due-review-policy');
 const {esc,layout}=require('./admin-html');
 const moneyFormat=require('./money-format');
 const dashboardWidgets=require('./admin-dashboard-widgets');
@@ -128,7 +129,7 @@ async function paymentIssues(){
   LEFT JOIN plans p ON p.id=s.plan_id
   LEFT JOIN subscription_provider_sync ps ON ps.subscription_id=s.id
   WHERE s.source IN('stripe','paypal') AND s.superseded_by IS NULL AND s.provider_subscription_id IS NOT NULL
-    AND (ps.last_error IS NOT NULL OR (s.status='past_due' AND COALESCE(s.cancel_at_period_end,FALSE)=FALSE))
+    AND (ps.last_error IS NOT NULL OR ${reviewPolicy.pastDueNeedsReviewSql({sub:'s',sync:'ps'})})
   ORDER BY COALESCE(ps.next_attempt_at,s.updated_at) ASC,s.updated_at DESC LIMIT 25`);
  return result.rows;
 }

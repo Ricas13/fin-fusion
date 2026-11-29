@@ -111,7 +111,7 @@ for (const disclosure of ['Upcoming expires','Commercial policies and detailed p
 assert(!orders.includes('<th>Provider ID</th>') && !orders.includes('data-label="Provider ID"'), 'Orders must not expose provider subscription identifiers as an operator-facing column');
 
 assert(billing.includes('Billing operations') && billing.includes('Fix these subscriptions first'), 'Billing must expose customer-impacting recurring problems before routine reconciliation');
-assert(billing.includes('Boolean(row.last_error)') && billing.includes("row.status==='past_due'&&!row.cancel_at_period_end"), 'Billing problems must derive from canonical subscription/provider-sync state while excluding intentional end-of-period cancellations');
+assert(billing.includes('Boolean(row.last_error)') && billing.includes('reviewPolicy.pastDueNeedsReview(row)') && read('src/payments/past-due-review-policy.js').includes("row?.status === 'past_due' && !row.cancel_at_period_end"), 'Billing problems must derive from canonical subscription/provider-sync state while excluding intentional end-of-period cancellations');
 assert(billing.includes('Missing provider links') && billing.includes('Resolve missing links'), 'Billing must permanently expose unlinked paid subscriptions as operator work');
 assert(billing.includes("ui.detailDisclosure({title:`Recurring subscriptions"), 'Linked recurring-subscription state must remain progressively disclosed behind the missing-link queue, including subscriptions intentionally ending after the current period');
 assert(!billing.includes('<th>Provider ID</th>'), 'Billing default tables must not make raw provider identifiers an operator-facing column');

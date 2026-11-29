@@ -5,6 +5,7 @@ const moneyFormat=require('./money-format');
 const express = require('express');
 const csrf = require('../auth/csrf');
 const billing = require('../payments/billing-control');
+const reviewPolicy = require('../payments/past-due-review-policy');
 const discovery = require('../payments/subscription-discovery');
 const manualLink = require('../payments/manual-subscription-link');
 const providerSettings = require('../payments/provider-settings');
@@ -53,6 +54,10 @@ function subscriptionActions(req, row) {
     }
     return `<div class="billingActions">${buttons.join('')}</div>`;
 }
+function retryingNote(row) {
+    if (!reviewPolicy.pastDueReviewDeferred(row)) return '';
+    return `<div class="subText">Provider retrying since ${esc(date(row.past_due_since))} · review from ${esc(date(reviewPolicy.reviewFrom(row.past_due_since)))}</div>`;
+}
 function subscriptionRow(req, row) {
     const identity = row.portal_username || row.display_name || row.email || 'Customer';
     const invalidReference = row.recurring && !billing.validRecurringProviderReference(row);
@@ -66,7 +71,7 @@ function subscriptionRow(req, row) {
         <td data-label="Customer"><a href="/admin/users/${esc(row.customer_id)}?tab=billing"><strong>${esc(identity)}</strong></a><div class="subText">${esc(row.email || '')}</div></td>
         <td data-label="Plan"><strong>${esc(row.plan_name)}</strong><div class="subText">${esc(money(row))}</div></td>
         <td data-label="Provider">${pill(providerLabel(row.source), row.source === 'stripe' ? 'accent' : '')}<div class="subText">${row.recurring ? 'Recurring' : 'One-time'}</div></td>
-        <td data-label="Billing state">${statusPill(row.status)}${row.cancel_at_period_end ? `<div class="subText">Ends after current period</div>` : ''}</td>
+        <td data-label="Billing state">${statusPill(row.status)}${row.cancel_at_period_end ? `<div class="subText">Ends after current period</div>` : ''}${retryingNote(row)}</td>
         <td data-label="Paid through">${esc(date(row.current_period_end))}</td><td data-label="Provider state">${remote}</td><td data-label="Sync">${syncState}</td><td data-label="Actions" class="right">${subscriptionActions(req, row)}</td>
     </tr>`;
 }
@@ -78,7 +83,7 @@ function eventRow(row) {
     const state = row.processed_at ? pill('Processed', 'good') : row.processing_error ? pill('Failed', 'bad') : pill('Pending');
     return `<tr><td data-label="Provider">${esc(providerLabel(row.provider))}</td><td data-label="Event"><code class="tinyCode">${esc(row.event_type)}</code></td><td data-label="Status">${state}</td><td data-label="Received">${esc(date(row.created_at))}</td><td data-label="Error">${row.processing_error ? `<span class="errorText">${esc(row.processing_error)}</span>` : '—'}</td></tr>`;
 }
-function recurringProblems(data){return data.subscriptions.filter(row=>row.recurring&&(!billing.validRecurringProviderReference(row)||Boolean(row.last_error)||(row.status==='past_due'&&!row.cancel_at_period_end)));}
+function recurringProblems(data){return data.subscriptions.filter(row=>row.recurring&&(!billing.validRecurringProviderReference(row)||Boolean(row.last_error)||reviewPolicy.pastDueNeedsReview(row)));}
 
 function billingHero(data, stripeStatus, paypalStatus, coverage = { premium: 0, linked: 0, ending: 0, missing: 0 }, providerCounts = { stripe: 0, paypal: 0 }) {
     const problems=recurringProblems(data),pastDue=problems.filter(row=>row.status==='past_due').length,invalidRecurring=Number(providerCounts.invalid||0);
@@ -176,7 +181,7 @@ async function page(req, options = {}) {
     const endingRows=premiumRows.filter(discovery.endingWithoutRenewal).sort((a,b)=>new Date(a.current_period_end||'9999-12-31')-new Date(b.current_period_end||'9999-12-31'));
     const stripeRequired=Number(providerCounts.stripe||0)>0,paypalRequired=Number(providerCounts.paypal||0)>0;
     const providerState = `${stripeStatus.configured ? pill('Stripe ready', 'good') : pill('Stripe not ready', stripeStatus.enabled||stripeRequired ? 'warn' : '')} ${paypalStatus.configured ? pill('PayPal ready', 'good') : pill('PayPal not ready', paypalStatus.enabled||paypalRequired ? 'warn' : '')}`;
-    const problemSection=problems.length?`<section class="section" id="billing-problems">${ui.sectionHeader({title:'Fix these subscriptions first',description:'Malformed recurring provider IDs, past-due subscriptions still expected to renew and provider-sync failures. Provider-linked subscriptions intentionally set to end after the current period remain visible in the linked reference list but are not treated as unresolved operator work.'})}${subscriptionTable(req,problems)}</section>`:'';
+    const problemSection=problems.length?`<section class="section" id="billing-problems">${ui.sectionHeader({title:'Fix these subscriptions first',description:'Malformed recurring provider IDs, past-due subscriptions still expected to renew that are no longer in a recent provider retry, and provider-sync failures. Provider-linked subscriptions intentionally set to end after the current period remain visible in the linked reference list but are not treated as unresolved operator work.'})}${subscriptionTable(req,problems)}</section>`:'';
     const reconciliation=`<section class="section" id="billing-reconcile"><div class="sectionHead"><div><h2>Provider reconciliation</h2><div class="muted">Verifies subscriptions that are already linked to Stripe/PayPal. Missing links are handled in the operator queue above.</div></div><div>${providerState}</div></div><div class="billingToolbar"><form method="post" action="/admin/billing/sync-due">${csrfInput(req)}<button class="button secondary" type="submit">Sync due subscriptions</button></form><form method="post" action="/admin/billing/sync-all" data-confirm="Sync every active recurring subscription against the payment providers now?">${csrfInput(req)}<button class="button" type="submit">Sync all now</button></form><a class="button secondary" href="/admin/payments">Gateway settings</a></div><div class="notice">Provider API/network failures never revoke customer access by themselves. Existing subscription state is preserved until authoritative provider state is obtained.</div></section>`;
     const allSubscriptions=ui.detailDisclosure({title:`Recurring subscriptions (${recurring.length})`,summary:'Reference list for provider-managed recurring rows. Invalid provider identities are highlighted and provider actions remain disabled until repaired.',bodyHtml:subscriptionTable(req,recurring)});
     const eventSummary=failedEvents.length?`<div class="operatorCallout warn"><strong>${failedEvents.length} provider ${failedEvents.length===1?'event has':'events have'} an unresolved processing error in the diagnostic window.</strong><span> Resolve customer-facing effects in Commerce; use the event history below for provider diagnosis.</span></div>`:'';
