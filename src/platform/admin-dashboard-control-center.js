@@ -11,6 +11,7 @@ const notificationSettings = require('../integrations/notification-settings');
 const operationsSettings = require('./operations-settings');
 const discovery = require('../payments/subscription-discovery');
 const providerSettings = require('../payments/provider-settings');
+const reviewPolicy = require('../payments/past-due-review-policy');
 const { esc } = require('./admin-html');
 
 const JOB_LABELS = Object.freeze({
@@ -257,7 +258,8 @@ async function billingSnapshot() {
     discovery.coverageStats(),
     query(`
       WITH recurring AS (
-        SELECT s.id,s.source,s.provider_subscription_id,s.status,s.cancel_at_period_end,ps.last_error
+        SELECT s.id,s.source,s.provider_subscription_id,s.status,s.cancel_at_period_end,ps.last_error,
+               ${reviewPolicy.reviewDeferredSql({ sub: 's', sync: 'ps' })} AS review_deferred
           FROM subscriptions s
           LEFT JOIN subscription_provider_sync ps ON ps.subscription_id=s.id
          WHERE s.billing_mode='subscription'
@@ -266,7 +268,7 @@ async function billingSnapshot() {
       )
       SELECT
         (SELECT COUNT(*)::int FROM recurring WHERE NULLIF(BTRIM(last_error),'') IS NOT NULL) AS sync_problems,
-        (SELECT COUNT(*)::int FROM recurring WHERE status='past_due' AND COALESCE(cancel_at_period_end,FALSE)=FALSE) AS past_due,
+        (SELECT COUNT(*)::int FROM recurring WHERE status='past_due' AND COALESCE(cancel_at_period_end,FALSE)=FALSE AND NOT review_deferred) AS past_due,
         (SELECT COUNT(*)::int FROM recurring WHERE source='stripe') AS stripe_recurring,
         (SELECT COUNT(*)::int FROM recurring WHERE source='paypal') AS paypal_recurring,
         (SELECT COUNT(*)::int FROM recurring

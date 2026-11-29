@@ -173,6 +173,7 @@ assert.strictEqual(matches[0].state, 'unresolved', 'cancelled Stripe subscriptio
 
 assert.strictEqual(adminBilling.recurringProblems({ subscriptions: [{ recurring:true,billing_mode:'subscription',source:'stripe',provider_subscription_id:'sub_valid',status:'past_due',cancel_at_period_end:true,last_error:null }] }).length, 0, 'past-due subscriptions intentionally ending after the current period must not stay in the operator problem queue');
 assert.strictEqual(adminBilling.recurringProblems({ subscriptions: [{ recurring:true,billing_mode:'subscription',source:'stripe',provider_subscription_id:'sub_valid',status:'past_due',cancel_at_period_end:false,last_error:null }] }).length, 1, 'past-due subscriptions still expected to renew must remain operator work');
+assert.strictEqual(adminBilling.recurringProblems({ subscriptions: [{ recurring:true,billing_mode:'subscription',source:'stripe',provider_subscription_id:'sub_valid',status:'past_due',cancel_at_period_end:false,last_error:null,past_due_review_deferred:true }] }).length, 0, 'a recent failed renewal the provider is still retrying must not be operator work yet');
 assert.strictEqual(adminBilling.recurringProblems({ subscriptions: [{ recurring:true,billing_mode:'subscription',source:'stripe',provider_subscription_id:'sub_valid',status:'past_due',cancel_at_period_end:true,last_error:'provider sync failed' }] }).length, 1, 'provider sync failures must remain operator work even when renewal is stopped');
 
 const discoverySource = fs.readFileSync(path.join(__dirname, '..', 'src', 'payments', 'subscription-discovery.js'), 'utf8');
@@ -241,7 +242,7 @@ assert.ok(adminSource.includes('Subscription verification failed'), 'manual veri
 assert.ok(adminSource.includes('Provider verification succeeded.'), 'successful manual provider verification must have explicit visible feedback before linking');
 assert.ok(adminSource.includes('manualAttempt'), 'manual verification errors must preserve enough attempted-provider context to explain what failed');
 assert.ok(adminSource.includes('${verification}${table}'), 'manual verification feedback must render before the missing-subscription table, not after the full page');
-assert.ok(adminSource.includes("row.status==='past_due'&&!row.cancel_at_period_end"), 'intentional end-of-period cancellations must not remain in the urgent past-due queue');
+assert.ok(adminSource.includes('reviewPolicy.pastDueNeedsReview(row)') && fs.readFileSync(path.join(__dirname, '..', 'src', 'payments', 'past-due-review-policy.js'), 'utf8').includes("row?.status === 'past_due' && !row.cancel_at_period_end"), 'intentional end-of-period cancellations must not remain in the urgent past-due queue');
 assert.ok(adminSource.includes("filter(item=>item.state!=='linked'&&item.state!=='ending')"), 'automatic discovery results must omit both healthy linked rows and fixed-term reference rows');
 assert.ok(adminSource.includes('Recurring subscriptions'), 'linked recurring subscriptions must remain available as secondary/reference information');
 assert.ok(adminSource.includes('csrf.verify(req)'), 'discovery and manual recovery mutations must be CSRF protected');
