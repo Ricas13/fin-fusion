@@ -16,6 +16,12 @@ A failed Free Server poll therefore defers only accounts on that server. An unre
 
 When a session disappears from `/Sessions`, the existing `STREAM_POLICY_GRACE_SECONDS` applies before the active row is closed. The history row closes at the last timestamp Jellyfin actually reported, rather than adding the grace period to watched time.
 
+## Free Server watched minutes
+
+Free Server inactivity (`minimumPlaybackMinutes` inside the rolling window) is measured from the paused-aware observation ledger (`playback_history.observed_watch_seconds`), prorated to the part of each session inside the window. A session left open or paused does not earn watched minutes. The customer's Free Server card uses the same expression (`watchedSecondsInWindowSql` in `src/jellyfin/playback-accounting.js`), so the number shown is the number enforced.
+
+Rows recorded before the ledger existed keep wall-clock time (capped at `STREAM_POLICY_UNREPORTED_CREDIT_MINUTES` when no progress was reported), so historical customers are never removed on missing evidence. The ledger is on by default; set `PLAYBACK_ACCOUNTING_SHADOW_ENABLED=false` to disable it, which returns enforcement to wall-clock time for new sessions.
+
 ## Jellyfin Webhook plugin
 
 The application already owns the webhook surface. Configure one Jellyfin Webhook plugin **Generic Destination** per managed server.

@@ -2,6 +2,7 @@
 
 const { query } = require('../db');
 const lifecyclePolicy = require('../entitlements/jellyfin-lifecycle-policy');
+const playbackAccounting = require('../jellyfin/playback-accounting');
 
 const HOLD_TYPE = 'inactivity_policy';
 const FREE_POLICY_DEFAULTS = Object.freeze({
@@ -266,16 +267,7 @@ async function candidates(globalCfg = null, { customerId = null } = {}) {
                 AND ph.started_at<NOW()
             ) last_playback_at,
             COALESCE(SUM(
-              GREATEST(
-                0,
-                EXTRACT(EPOCH FROM (
-                  LEAST(COALESCE(ph.ended_at,ph.last_seen_at),NOW())
-                  - GREATEST(
-                      ph.started_at,
-                      NOW()-(COALESCE(fa.plan_free_playback_window_days,js.free_playback_window_days,7)||' days')::interval
-                    )
-                ))
-              )
+              ${playbackAccounting.watchedSecondsInWindowSql('ph',"NOW()-(COALESCE(fa.plan_free_playback_window_days,js.free_playback_window_days,7)||' days')::interval")}
             ) FILTER (
               WHERE ph.started_at>=allocation.allocation_start_at
                 AND COALESCE(ph.ended_at,ph.last_seen_at)>NOW()-(COALESCE(fa.plan_free_playback_window_days,js.free_playback_window_days,7)||' days')::interval

@@ -81,7 +81,7 @@ function safeDurationSql(alias='ph'){
   const legacy=`LEAST(CASE WHEN ${alias}.progress_reported IS TRUE THEN 43200 ELSE ${Math.trunc(customerPlayback.unreportedCapSeconds())} END,${raw})`;
   // Opt-in native accounting applies only to observations recorded after rollout.
   // Historical rows without an observation retain their original display values.
-  return process.env.PLAYBACK_ACCOUNTING_NATIVE_DISPLAY_ENABLED==='true'
+  return process.env.PLAYBACK_ACCOUNTING_NATIVE_DISPLAY_ENABLED!=='false'
     ? `CASE WHEN ${alias}.observed_last_at IS NOT NULL THEN LEAST(43200,GREATEST(0,COALESCE(${alias}.observed_watch_seconds,0))) ELSE ${legacy} END`
     : legacy;
 }

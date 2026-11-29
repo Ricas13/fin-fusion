@@ -5,8 +5,37 @@ const accounting = require('./playback-accounting-core');
 
 let lastErrorWarningAt = 0;
 
+// The observation ledger is the only source of paused-aware watch time that Free Server rules can trust, so it is on unless an
+// operator explicitly opts out with PLAYBACK_ACCOUNTING_SHADOW_ENABLED=false.
 function enabled() {
-  return process.env.PLAYBACK_ACCOUNTING_SHADOW_ENABLED === 'true';
+  return process.env.PLAYBACK_ACCOUNTING_SHADOW_ENABLED !== 'false';
+}
+
+// A session whose position never advanced (no progress reports) can only be estimated from wall-clock time, so it is capped.
+function unreportedCapSeconds(env = process.env) {
+  const parsed = Number.parseInt(env.STREAM_POLICY_UNREPORTED_CREDIT_MINUTES, 10);
+  const minutes = Number.isFinite(parsed) ? Math.min(720, Math.max(5, parsed)) : 120;
+  return minutes * 60;
+}
+
+/**
+ * SQL for the seconds of one playback_history row that fall inside [windowStart, NOW()]. Single definition shared by Free Server
+ * enforcement and customer display so the number a customer sees is the number the rules act on.
+ * - Rows with an observation ledger use paused-aware observed watch time, prorated to the part of the session inside the window.
+ * - Older rows without a ledger keep wall-clock time (never below what the ledger would give), capped when no progress was reported.
+ */
+function watchedSecondsInWindowSql(alias, windowStartSql) {
+  const end = `LEAST(COALESCE(${alias}.ended_at,${alias}.last_seen_at),NOW())`;
+  const clipped = `GREATEST(0,EXTRACT(EPOCH FROM (${end}-GREATEST(${alias}.started_at,${windowStartSql}))))`;
+  const total = `GREATEST(0,EXTRACT(EPOCH FROM (${end}-${alias}.started_at)))`;
+  const cap = Math.trunc(unreportedCapSeconds());
+  return `CASE
+    WHEN ${alias}.observed_last_at IS NOT NULL THEN
+      CASE WHEN ${total}<=0 THEN 0
+           ELSE LEAST(${clipped},LEAST(43200,GREATEST(0,COALESCE(${alias}.observed_watch_seconds,0)))*${clipped}/${total}) END
+    WHEN ${alias}.progress_reported IS TRUE THEN LEAST(43200,${clipped})
+    ELSE LEAST(${cap},${clipped})
+  END`;
 }
 
 /**
@@ -92,4 +121,4 @@ async function recordSafely(input) {
   }
 }
 
-module.exports = { enabled, record, recordSafely };
+module.exports = { enabled, record, recordSafely, unreportedCapSeconds, watchedSecondsInWindowSql };
