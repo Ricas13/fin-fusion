@@ -10,6 +10,21 @@ function recurringProvider(row){return billingMode.isRecurring(row)}
 function audienceAllows(plan,channel){const audience=String(plan?.audience||'direct');if(channel==='customer')return DIRECT_AUDIENCES.has(audience);return false}
 function assertAudience(plan,channel){if(!audienceAllows(plan,channel))throw new Error('This plan is not available for direct customers.');return plan}
 
+// Renewal grace. A provider-managed auto-renewing subscription that is still 'active' keeps its access for a bounded window past
+// current_period_end, because the provider's renewal payment is recorded some minutes (occasionally hours) after the old term ends.
+// Without it the reconcile in that gap sees "no entitlement" and permanently deletes the customer's Jellyfin and request accounts,
+// wiping history, favourites and every signed-in device on each renewal. The grace never applies once the subscription is
+// cancelled, expired, past_due, set to end at period end, or carries a delinquency extension, so unpaid access still ends.
+const RENEWAL_GRACE_HOURS=24; // keep in step with db/migrations/20261211120000_recurring_renewal_grace.sql
+function renewalGraceSql(alias='s',hours=RENEWAL_GRACE_HOURS){
+ const safeHours=Math.trunc(Number(hours))||0;
+ if(safeHours<=0)return "interval '0'";
+ return `(CASE WHEN ${alias}.status='active' AND ${alias}.billing_mode='subscription' AND ${alias}.source IN ('stripe','paypal')
+   AND COALESCE(${alias}.provider_subscription_id,'')<>'' AND COALESCE(${alias}.cancel_at_period_end,FALSE)=FALSE
+   AND COALESCE(${alias}.service_extension_days,0)=0 THEN make_interval(hours=>${safeHours}) ELSE interval '0' END)`;
+}
+const paidThroughSql=`(s.current_period_end+${renewalGraceSql('s')})`;
+
 // Match the paid-extension exception in subscription_access_blocked: a
 // delinquent provider's advanced (unpaid) period end is not paid access.
 // This expression is for the canonical entitlement read model, not the
@@ -27,6 +42,7 @@ const paidAccessEndSql = `(
    ))
  ELSE s.current_period_end END
  + make_interval(days=>COALESCE(s.service_extension_days,0))
+ + ${renewalGraceSql('s')}
 )`;
 
 async function applyOperatorSemantics(db,row,{includeBlocked=false}={}){
@@ -65,7 +81,7 @@ async function effectiveSubscription(customerId,{client=null,includeBlocked=fals
    AND (
       (o.permanent_access=TRUE AND o.revoked_at IS NULL AND o.subscription_id=s.id)
       OR public.subscription_admin_present(s.customer_id,'jellyfin',s.id)
-      OR (s.status IN ('active','trialing','past_due','paused') AND s.current_period_end>NOW())
+      OR (s.status IN ('active','trialing','past_due','paused') AND ${paidThroughSql}>NOW())
       OR (COALESCE(s.service_extension_days,0)>0 AND s.status IN ('active','trialing','past_due','paused','cancelled','expired') AND (s.current_period_end+((s.service_extension_days||' days')::interval))>NOW())
    )
    AND ($2::boolean
@@ -104,7 +120,7 @@ async function livePrimarySubscription(customerId,{client=null}={}){
    AND (
       (o.permanent_access=TRUE AND o.revoked_at IS NULL AND o.subscription_id=s.id)
       OR public.subscription_admin_present(s.customer_id,'jellyfin',s.id)
-      OR (s.status IN ('active','trialing','past_due','paused') AND s.current_period_end>NOW())
+      OR (s.status IN ('active','trialing','past_due','paused') AND ${paidThroughSql}>NOW())
       OR (COALESCE(s.service_extension_days,0)>0 AND s.status IN ('active','trialing','past_due','paused','cancelled','expired') AND (s.current_period_end+((s.service_extension_days||' days')::interval))>NOW())
    )
  ORDER BY s.created_at DESC
@@ -173,7 +189,7 @@ async function liveFreeJellyfinSubscription(customerId,{client=null,includeBlock
    AND (
       (o.permanent_access=TRUE AND o.revoked_at IS NULL AND o.subscription_id=s.id)
       OR public.subscription_admin_present(s.customer_id,'jellyfin',s.id)
-      OR (s.status IN ('active','trialing','past_due','paused') AND s.current_period_end>NOW())
+      OR (s.status IN ('active','trialing','past_due','paused') AND ${paidThroughSql}>NOW())
       OR (COALESCE(s.service_extension_days,0)>0 AND s.status IN ('active','trialing','past_due','paused','cancelled','expired') AND (s.current_period_end+((s.service_extension_days||' days')::interval))>NOW())
    )
  ORDER BY s.created_at DESC
@@ -236,7 +252,7 @@ async function lockLiveFreeClaimSubscriptions(client,customerId){
    AND (
      (o.permanent_access=TRUE AND o.revoked_at IS NULL AND o.subscription_id=s.id)
      OR public.subscription_admin_present(s.customer_id,'jellyfin',s.id)
-     OR (s.status IN('active','trialing','past_due','paused') AND s.current_period_end>NOW())
+     OR (s.status IN('active','trialing','past_due','paused') AND ${paidThroughSql}>NOW())
      OR (
        COALESCE(s.service_extension_days,0)>0
        AND s.status IN('active','trialing','past_due','paused','cancelled','expired')
@@ -279,4 +295,4 @@ async function assertNoOtherLiveRecurring(client,customerId,excludeId=null,targe
  if(conflict)throw recurringConflict(`A recurring ${serviceScope.label(conflict)} subscription is already active for this customer. Change or cancel that service instead of creating another overlapping subscription.`);
 }
 async function markSuperseded(client,{subscriptionId,replacementId,reason='plan_change'}){await client.query(`UPDATE subscriptions SET superseded_by=$2,replaced_at=NOW(),replacement_reason=$3,updated_at=NOW() WHERE id=$1 AND superseded_by IS NULL`,[subscriptionId,replacementId,String(reason||'').slice(0,200)])}
-module.exports={LIVE_STATUSES,recurringProvider,audienceAllows,assertAudience,effectiveSubscription,livePrimarySubscription,effectiveStremioSubscription,effectiveEmbySubscription,liveFreeJellyfinSubscription,lockLiveFreeClaimSubscriptions,effectiveAddons,assertNoOtherLiveRecurring,markSuperseded};
+module.exports={RENEWAL_GRACE_HOURS,renewalGraceSql,LIVE_STATUSES,recurringProvider,audienceAllows,assertAudience,effectiveSubscription,livePrimarySubscription,effectiveStremioSubscription,effectiveEmbySubscription,liveFreeJellyfinSubscription,lockLiveFreeClaimSubscriptions,effectiveAddons,assertNoOtherLiveRecurring,markSuperseded};
