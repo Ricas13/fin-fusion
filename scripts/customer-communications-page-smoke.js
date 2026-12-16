@@ -37,7 +37,9 @@ assert(!view.toLowerCase().includes('whatsapp'),'retired WhatsApp UI must not re
 assert(!source.toLowerCase().includes('whatsapp'),'retired WhatsApp routing must not reappear');
 assert(view.includes('channels.forEach(function(channel)'),'event columns must use the same visible-channel list as cards');
 // Regression: a normal click must leave the portal and start Discord OAuth.
-assert(view.includes('action="/account/communications/discord/start" target="_blank" rel="noopener noreferrer"'),'Discord connect must use an explicit external browsing context so a normal click reaches OAuth instead of reloading the portal');
+assert(view.includes('action="/account/communications/discord/start" target="_blank" rel="noopener"'),'Discord connect must use an explicit external browsing context so a normal click reaches OAuth instead of reloading the portal');
+// rel="noreferrer" would make browsers send "Origin: null" on this POST, which the origin guard rejects ("Invalid origin").
+assert(!/discord\/start"[^>]*noreferrer/.test(view),'Discord connect must not use noreferrer');
 assert(view.includes('<button class="button primary" type="submit">Connect Discord</button>'),'Discord connect button must remain an explicit form submit control');
 assert(!view.includes('<p><form method="post" action="/account/communications/discord/start"'),'Discord connect form must not use invalid paragraph/form nesting');
 

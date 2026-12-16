@@ -151,6 +151,7 @@ module.exports = {
       "node scripts/paypal-return-race-smoke.js",
       "node scripts/paypal-subscription-payment-ledger-smoke.js",
       "node scripts/paypal-abandon-checkout-test.js",
+      "node scripts/post-form-origin-contract-test.js",
       "node scripts/customer-payment-ledger-surface-smoke.js",
       "node scripts/provider-financial-state-smoke.js",
       "node scripts/payment-history-import-smoke.js",
