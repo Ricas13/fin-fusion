@@ -64,6 +64,39 @@ async function resumeCheckout(subscriptionId){
 
   return null;
 }
+// Frees the local lock of an UNPAID PayPal checkout so the customer can start a different one instead of waiting out the
+// 7-hour provider hold. Only states PayPal itself reports as unpaid release the lock; paid, payer-approved-but-uncaptured
+// and unknown states keep it, so convenience never puts a real payment at risk. A released order can no longer be
+// captured (captureOrder requires an open local intent), so an old, unpaid PayPal window cannot take money afterwards.
+// Dependencies are injectable only so the decision table can be tested without PayPal.
+async function abandonCheckout(providerCheckoutId,deps={}){
+  const id=String(providerCheckoutId||'').trim();
+  if(!id)return null;
+  const fetchSubscription=deps.getSubscription||getSubscription;
+  const fetchOrder=deps.getOrder||(orderId=>api(`/v2/checkout/orders/${encodeURIComponent(orderId)}`));
+  const activateSub=deps.activateSubscription||activateSubscription;
+  const activateOrder=deps.activateCompletedOrder||activateCompletedOrder;
+  const release=deps.release||(()=>checkoutIntents.completeVerifiedProvider('paypal',id,'cancelled'));
+  const done=async()=>{await release();return{terminal:true};};
+  const confirmed={internal:true,message:'Payment confirmed. Your access has been updated.'};
+  const missing=error=>Number(error?.status)===404;
+
+  if(/^I-/i.test(id)){
+    let subscription;
+    try{subscription=await fetchSubscription(id);}catch(error){if(missing(error))return done();throw error;}
+    const status=paypalStatus(subscription?.status);
+    if(status==='ACTIVE'){await activateSub(subscription.id);return confirmed;}
+    if(status==='APPROVAL_PENDING'||paypalTerminal(status))return done();
+    return null;
+  }
+
+  let order;
+  try{order=await fetchOrder(id);}catch(error){if(missing(error))return done();throw error;}
+  const status=String(order?.status||'').toUpperCase();
+  if(status==='COMPLETED'){await activateOrder(order);return confirmed;}
+  if(['CREATED','SAVED','PAYER_ACTION_REQUIRED','VOIDED'].includes(status))return done();
+  return null;
+}
 function storedSubscriptionSnapshot(row){if(!row)return null;const durationDays=Number(row.duration_days_snapshot),priceMinor=Number(row.price_minor_snapshot);if(!row.plan_code_snapshot||!row.plan_name_snapshot||!row.currency_snapshot||!row.billing_interval_snapshot||!Number.isInteger(durationDays)||durationDays<1||!Number.isInteger(priceMinor)||priceMinor<0)return null;return{kind:'direct_plan',provider:'paypal',planId:row.plan_id,planPriceId:row.plan_price_id_snapshot||null,planCode:row.plan_code_snapshot,planName:row.plan_name_snapshot,priceMinor,discountedMinor:priceMinor,currency:String(row.currency_snapshot).toUpperCase(),billingInterval:row.billing_interval_snapshot,durationDays,checkoutMode:'subscription',providerMappingId:row.provider_mapping_external_id_snapshot||row.provider_price_id_snapshot||null,providerMappingRecordId:row.provider_mapping_id_snapshot||null,legacyStoredContract:true};}
 async function immutableSubscriptionContract(subscription,mapping){const intent=await checkoutIntents.findProviderIntent('paypal',subscription.id);if(intent){const contract=await checkoutIntents.verifiedProviderContract({provider:'paypal',providerCheckoutId:subscription.id,scope:'customer',ownerId:mapping.customerId,planId:mapping.planId,checkoutMode:'subscription',providerMappingId:subscription.plan_id});return contract.snapshot;}const existing=await query(`SELECT customer_id,plan_id,plan_price_id_snapshot,provider_mapping_id_snapshot,provider_mapping_external_id_snapshot,provider_price_id_snapshot,plan_name_snapshot,plan_code_snapshot,price_minor_snapshot,currency_snapshot,billing_interval_snapshot,duration_days_snapshot,commercial_snapshot FROM subscriptions WHERE source='paypal' AND provider_subscription_id=$1 LIMIT 1`,[subscription.id]);if(!existing.rowCount)throw new Error('PayPal subscription has no matching checkout intent; activation was refused without an immutable local contract.');const row=existing.rows[0];if(String(row.customer_id)!==String(mapping.customerId)||String(row.plan_id)!==String(mapping.planId))throw new Error('PayPal subscription metadata does not match the existing local subscription contract.');const commercial=row.commercial_snapshot&&typeof row.commercial_snapshot==='object'&&!Array.isArray(row.commercial_snapshot)&&Object.keys(row.commercial_snapshot).length?row.commercial_snapshot:null;const snapshot=commercial||storedSubscriptionSnapshot(row);if(!snapshot)throw new Error('PayPal subscription is missing an immutable local commercial snapshot; manual reconciliation is required.');if(snapshot.providerMappingId&&String(snapshot.providerMappingId)!==String(subscription.plan_id))throw new Error('PayPal Billing Plan ID does not match the stored subscription contract.');return snapshot;}
 async function activateSubscription(subscriptionId){const subscription=await getSubscription(subscriptionId),mapping=parseCustomId(subscription.custom_id);if(!mapping)throw new Error('PayPal subscription is missing internal purchase metadata');const snapshot=await immutableSubscriptionContract(subscription,mapping);
@@ -484,4 +517,4 @@ async function handleWebhookEvent(event){const eventId=event.id,eventType=event.
 async function processClaimedEvent(eventRow,event){try{await handleWebhookEvent(event);await lifecycle.finishPaymentEvent(eventRow);return{processed:true};}catch(error){await lifecycle.finishPaymentEvent(eventRow,error);console.error('PayPal webhook processing deferred to internal retry:',error.message);return{processed:false,error};}}
 async function processWebhook(rawBody,headers){let event;try{event=JSON.parse(Buffer.isBuffer(rawBody)?rawBody.toString('utf8'):String(rawBody));}catch{throw new Error('Invalid PayPal webhook JSON.');}if(!(await verifyWebhook(headers,event)))throw new Error('Invalid PayPal webhook signature');const eventId=event.id,eventType=event.event_type,eventRow=await lifecycle.beginPaymentEvent({provider:'paypal',eventId,eventType,payload:event});if(!eventRow)return{duplicate:true};const outcome=await processClaimedEvent(eventRow,event);return{duplicate:false,type:eventType,processingError:outcome.processed?null:String(outcome.error?.message||outcome.error||'processing failed')};}
 async function retryPaymentEvent(eventRow){if(!eventRow||eventRow.provider!=='paypal')throw new Error('PayPal retry received the wrong payment event.');const event=eventRow.payload;if(!event||String(event.id||'')!==String(eventRow.provider_event_id||''))throw new Error('Stored PayPal payment event payload does not match its event ID.');return processClaimedEvent(eventRow,event);}
-module.exports={enabled,operational,verifiedRecurringPayment,firstPaymentPending,createCheckout,resumeCheckout,captureOrder,activateCompletedOrder,captureOrderId,activateSubscription,syncSubscription,syncCurrentSubscription,paypalStatus,paypalHealthy,paypalTerminal,paidThroughCancellationUpdate,immutableSubscriptionContract,storedSubscriptionSnapshot,processWebhook,retryPaymentEvent,handleWebhookEvent,parseCustomId,paypalAmount,paypalRefundContext,paypalMinor,disputeIdentity,reverseReferralForDirectIdentity,captureRefundAmounts,paypalCaptureRefundContext,recordCaptureLoss,recordSaleReversal,billingFailureSubscriptionId,paypalOutstandingRenewal,paypalBillingCleared,paypalActivationProviderStatus,paypalPaymentFailureCurrent,recordSubscriptionPaymentFailure,recordSubscriptionPaymentSuccess,settleTerminalCapture,settleReversedApproval,getCapture,recordCompletedCapture,paypalLedgerMoney,paypalLiveTransactionId,recordPaypalLivePayment,paypalSubscriptionTransactionAmounts,paypalSubscriptionTransactionWindow,recordPayPalSubscriptionTransactions,recordPaypalLiveRefund};
+module.exports={enabled,operational,verifiedRecurringPayment,firstPaymentPending,createCheckout,resumeCheckout,abandonCheckout,captureOrder,activateCompletedOrder,captureOrderId,activateSubscription,syncSubscription,syncCurrentSubscription,paypalStatus,paypalHealthy,paypalTerminal,paidThroughCancellationUpdate,immutableSubscriptionContract,storedSubscriptionSnapshot,processWebhook,retryPaymentEvent,handleWebhookEvent,parseCustomId,paypalAmount,paypalRefundContext,paypalMinor,disputeIdentity,reverseReferralForDirectIdentity,captureRefundAmounts,paypalCaptureRefundContext,recordCaptureLoss,recordSaleReversal,billingFailureSubscriptionId,paypalOutstandingRenewal,paypalBillingCleared,paypalActivationProviderStatus,paypalPaymentFailureCurrent,recordSubscriptionPaymentFailure,recordSubscriptionPaymentSuccess,settleTerminalCapture,settleReversedApproval,getCapture,recordCompletedCapture,paypalLedgerMoney,paypalLiveTransactionId,recordPaypalLivePayment,paypalSubscriptionTransactionAmounts,paypalSubscriptionTransactionWindow,recordPayPalSubscriptionTransactions,recordPaypalLiveRefund};

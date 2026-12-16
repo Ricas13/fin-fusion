@@ -183,3 +183,9 @@ Any change touching subscriptions, holds or provisioning should answer all of th
 - Could the change release a hold owned by another subsystem?
 - Does Customer 360 still explain the resulting state correctly?
 - What regression test would fail if this behaviour is accidentally removed later?
+
+## Renewal grace for auto-renewing subscriptions
+
+A provider-managed (Stripe or PayPal) subscription that is `active`, set to renew, and not cancelled at period end keeps its entitlement for 24 hours after `current_period_end`. The provider's renewal payment is recorded minutes to hours after the old term ends; without the window, access reconciliation in that gap deletes the customer's Jellyfin and request accounts, so each renewal reset watch history, favourites and signed-in devices.
+
+The grace does not apply to cancelled, expired or `past_due` subscriptions, one-time payments, manual grants, subscriptions ending at period end, or those carrying a delinquency extension, so unpaid access still ends (at most 24 hours later for a subscription the provider still reports as active). The same rule is in `src/entitlements/subscription-state.js` (`RENEWAL_GRACE_HOURS`) and in the `effective_customer_entitlements` view (migration `20261211120000_recurring_renewal_grace.sql`); `scripts/renewal-grace-db-smoke.js` keeps them in step.
