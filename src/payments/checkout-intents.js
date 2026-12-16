@@ -237,7 +237,7 @@ async function createIntent({
             ORDER BY created_at DESC
             LIMIT 1 FOR UPDATE
         `, [customerId]);
-        if (existing.rowCount) throw new Error(`A checkout is already in progress. Finish or cancel it, or wait up to ${CUSTOMER_CHECKOUT_LOCK_MINUTES} minutes before starting another one.`);
+        if (existing.rowCount) throw new Error(`A checkout is already in progress. Finish it, or cancel it from your account page, before starting another one.`);
 
         let mediaServerId=null;
         if (planId && snapshot.kind !== 'subscription_extension') {
