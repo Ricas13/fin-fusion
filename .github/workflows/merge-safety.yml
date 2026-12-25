@@ -127,6 +127,14 @@ jobs:
             -e BACKUP_DATABASE_URL -e BACKUP_VERIFY_DATABASE_URL \
             captainfin:merge-safety npm run db:runtime-roles
 
+      # The test files are not part of the image; its backup tools match the database version, which the runner's own may not.
+      - name: Restore a backup with the production image's tools
+        run: |
+          docker run --rm --network host \
+            -e DATABASE_URL -e BACKUP_RESTORE_SMOKE_REQUIRED=1 \
+            -v "$PWD/scripts:/app/scripts:ro" \
+            captainfin:merge-safety node scripts/backup-restore-db-smoke.js
+
       - name: Start candidate production workers
         shell: bash
         run: |

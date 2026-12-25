@@ -1,9 +1,9 @@
 'use strict';
 
-const Stripe = require('stripe');
 const { query } = require('../db');
 const providerSettings = require('./provider-settings');
 const providerHttp = require('./provider-http');
+const stripeApi = require('./stripe-api');
 const discovery = require('./subscription-discovery');
 const lifecycle = require('./lifecycle');
 const financialState = require('./provider-financial-state');
@@ -31,12 +31,7 @@ async function stripeRemote(providerSubscriptionId) {
     const cfg = await providerSettings.getRaw('stripe');
     const key = cfg.restrictedKey || cfg.apiKey || '';
     if (!key) throw new Error('Stripe credentials are not configured.');
-    const stripe = new Stripe(key, {
-        apiVersion: '2026-06-24.dahlia',
-        appInfo: { name: 'CAPTAiNFiN', version: '1.0.0' },
-        maxNetworkRetries: 2,
-        timeout: providerHttp.timeoutMs('stripe')
-    });
+    const stripe = stripeApi.createClient(key, { maxNetworkRetries: 2 });
 
     let subscription;
     try {

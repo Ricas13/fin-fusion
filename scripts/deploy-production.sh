@@ -6,7 +6,13 @@ cd "$ROOT"
 source "$ROOT/scripts/lib/compose-runtime.sh"
 
 log() { printf '\n==> %s\n' "$*"; }
-fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
+# A failed check must end like any other failure. Plain `exit` does not run the ERR trap, so once the live services have been
+# touched the rollback is started from here.
+fail() {
+  printf '\nERROR: %s\n' "$*" >&2
+  if [[ "${workers_stopped:-0}${workers_recreated:-0}${app_recreated:-0}" == *1* ]]; then on_error 1; fi
+  exit 1
+}
 
 # Start the real deployment as a nohup child. The interactive wrapper only
 # follows its log, so an SSH/session disconnect cannot terminate the deployment.
@@ -103,20 +109,20 @@ YAML
   fi
 
   compose_files=(-f docker-compose.yml)
-  if [[ -n "$runtime_labels_override" && -f "$runtime_labels_override" ]]; then
+  if [[ -n "$runtime_labels_override" && -s "$runtime_labels_override" ]]; then
     compose_files+=(-f "$runtime_labels_override")
   fi
   compose_files+=(-f "$rollback_override")
 
   docker compose "${compose_files[@]}" up -d --no-deps --no-build --force-recreate \
-    "${rollback_services[@]}"
+    "${rollback_services[@]}" || return 1
 
   if [[ "$app_recreated" == 1 ]]; then
     restored_app="$(compose_service_container app)"
     [[ -n "$restored_app" ]] || return 1
     wait_container_http_ready "$restored_app" 90 2 || return 1
     verify_portal_routes_in_container "$restored_app" || return 1
-    if docker inspect "$candidate_container" >/dev/null 2>&1; then
+    if [[ "$candidate_started" == 1 ]] && docker inspect "$candidate_container" >/dev/null 2>&1; then
       connect_missing_container_networks "$candidate_container" "$restored_app"
       sleep 2
       verify_portal_routes_in_container "$restored_app" || return 1
@@ -126,13 +132,14 @@ YAML
     printf 'Previous worker images restored; the previous web application remained serving throughout. Database contents were not rolled back.\n' >&2
   fi
 
-  if docker inspect "$candidate_container" >/dev/null 2>&1; then
+  # Only the candidate this deployment started: an older one was left behind for inspection.
+  if [[ "$candidate_started" == 1 ]] && docker inspect "$candidate_container" >/dev/null 2>&1; then
     docker rm -f "$candidate_container" >/dev/null
   fi
 }
 
 on_error() {
-  local rc=$?
+  local rc="${1:-$?}"
   trap - ERR
   if [[ "$workers_stopped" == 1 || "$workers_recreated" == 1 || "$app_recreated" == 1 ]]; then
     rollback_runtime "deployment exit $rc" || printf 'Automatic runtime rollback attempt failed; manual recovery is required.\n' >&2
@@ -324,9 +331,9 @@ if [[ -n "$previous_app_container" ]]; then
   fi
 
   log 'Starting isolated candidate portal while the current portal continues serving'
+  candidate_started=1
   docker compose -f docker-compose.yml -f "$runtime_labels_override" run -d --no-deps \
     --name "$candidate_container" app >/dev/null
-  candidate_started=1
 
   wait_container_http_ready "$candidate_container" 90 2 || fail 'candidate portal did not become ready'
   verify_portal_routes_in_container "$candidate_container" || fail 'candidate portal failed storefront/login route verification'
@@ -368,6 +375,10 @@ fi
 
 log 'Running live post-cutover deployment verification'
 docker compose exec -T app npm run verify:deployment
+# The new release is live and proven from here on. Trouble with the remaining housekeeping is reported, never a reason to undo it.
+workers_stopped=0
+workers_recreated=0
+app_recreated=0
 
 if [[ "$candidate_attached" == 1 ]]; then
   log 'Replacement verified; retiring overlap candidate'

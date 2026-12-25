@@ -83,13 +83,17 @@ assert.strictEqual(settlement.netMinor, 260);
 
 const root = path.join(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'src/payments/live-stripe-payment-history.js'), 'utf8');
+const paymentFiles = fs.readdirSync(path.join(root, 'src/payments')).filter(name => name.endsWith('.js'));
+assert.deepStrictEqual(paymentFiles.filter(name => /require\('stripe'\)|apiVersion/.test(fs.readFileSync(path.join(root, 'src/payments', name), 'utf8'))), ['stripe-api.js'],
+    'one file connects to Stripe, so every caller reads the same answer format');
 const page = fs.readFileSync(path.join(root, 'src/platform/admin-transactions.js'), 'utf8');
 const financialState = fs.readFileSync(path.join(root, 'src/payments/provider-financial-state.js'), 'utf8');
 
 assert(source.includes('financialState.recordTransaction'),'Stripe settlement sync must write through canonical provider financial state');
 assert(source.includes("transactionType:'charge'"),'Stripe charge sync must classify the canonical ledger row as a charge');
 assert(financialState.includes("ON CONFLICT(provider,provider_transaction_id) DO UPDATE"),'canonical provider financial state must own idempotent transaction upserts');
-assert(source.includes("expand: ['data.balance_transaction','data.payment_intent','data.invoice']"));
+assert(source.includes("expand: ['data.balance_transaction','data.payment_intent']"));
+assert(!/['.]invoice'\]?/.test(source.replace(/'payments\/[^']*'/g,'')),'Stripe refuses the whole request when the removed charge.invoice is expanded; stripe-api.js looks invoices up instead');
 assert(source.includes('balanceTransactions.retrieve'));
 assert(source.includes('providerAuthoritative: true'));
 assert(source.includes('providerTransactionId: String(balanceTransaction.id)'));

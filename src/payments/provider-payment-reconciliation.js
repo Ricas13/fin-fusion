@@ -1,9 +1,9 @@
 'use strict';
 
-const Stripe = require('stripe');
 const { query } = require('../db');
 const providerSettings = require('./provider-settings');
 const providerHttp = require('./provider-http');
+const stripeApi = require('./stripe-api');
 const checkoutIntents = require('./checkout-intents');
 const livePaypalHistory = require('./live-paypal-payment-history');
 const financialState = require('./provider-financial-state');
@@ -498,11 +498,7 @@ async function syncRecentPayPalHistory({ hours = DEFAULT_HOURS, limit = 500 } = 
 
 function stripeChargeRow(charge) {
     if (!charge.paid || charge.refunded || classifyProviderTransaction({ provider: 'stripe', type: 'charge', status: charge.status, grossMinor: charge.amount }) !== 'payment') return null;
-    let subscriptionId = null, invoice = charge.invoice || null;
-    if (invoice && typeof invoice === 'object') {
-        const sub = invoice.parent?.subscription_details?.subscription;
-        subscriptionId = typeof sub === 'string' ? sub : sub?.id || null;
-    }
+    const invoice = charge.invoice || null, subscriptionId = stripeApi.invoiceSubscriptionId(invoice);
     return {
         provider: 'stripe', id: charge.id,
         referenceId: typeof charge.payment_intent === 'string' ? charge.payment_intent : charge.payment_intent?.id || null,
@@ -518,13 +514,14 @@ function stripeChargeRow(charge) {
 async function stripeRecent(since) {
     const config = await providerSettings.get('stripe'), key = config?.restrictedKey || config?.apiKey || '';
     if (!key) return { provider: 'stripe', configured: false, rows: [] };
-    const stripe = new Stripe(key, { apiVersion: '2026-06-24.dahlia', appInfo: { name: 'CAPTAiNFiN', version: '1.0.0' } });
+    const stripe = stripeApi.createClient(key);
+    const invoices = await stripeApi.invoicesByPaymentIntent(stripe, since.getTime() / 1000);
     const rows = [];
     let startingAfter = null, pages = 0, truncated = false;
     while (true) {
-        const charges = await stripe.charges.list({ limit: 100, created: { gte: Math.floor(since.getTime() / 1000) }, expand: ['data.invoice'], ...(startingAfter ? { starting_after: startingAfter } : {}) });
+        const charges = await stripe.charges.list({ limit: 100, created: { gte: Math.floor(since.getTime() / 1000) }, ...(startingAfter ? { starting_after: startingAfter } : {}) });
         for (const charge of charges.data || []) {
-            const row = stripeChargeRow(charge);
+            const row = stripeChargeRow(stripeApi.withInvoice(charge, invoices));
             if (row) rows.push(row);
         }
         pages += 1;

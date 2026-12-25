@@ -1,8 +1,8 @@
 'use strict';
 
-const buildInfo = require('../build-info');
 const providerSettings = require('./provider-settings');
 const providerHttp = require('./provider-http');
+const stripeApi = require('./stripe-api');
 const providerLifecycleState = require('./provider-lifecycle-state');
 
 let stripeClient = null;
@@ -46,12 +46,7 @@ async function stripeAdapter() {
   const key = cfg.restrictedKey || cfg.apiKey || '';
   if (!key) throw new Error('Stripe is disabled or not configured.');
   if (!stripeClient || stripeClientKey !== key) {
-    const Stripe = require('stripe');
-    stripeClient = new Stripe(key, {
-      apiVersion: '2026-06-24.dahlia',
-      appInfo: buildInfo.providerAppInfo(),
-      timeout: providerHttp.timeoutMs('stripe')
-    });
+    stripeClient = stripeApi.createClient(key);
     stripeClientKey = key;
   }
   return assertAdapter('stripe', {

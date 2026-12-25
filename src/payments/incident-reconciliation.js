@@ -2,6 +2,7 @@
 
 const { query } = require('../db');
 const providerSettings = require('./provider-settings');
+const stripeApi = require('./stripe-api');
 
 async function jsonFetch(url, options = {}, timeoutMs = 12000) {
     const controller = new AbortController();
@@ -52,7 +53,7 @@ async function stripeKey() {
 
 async function stripeGet(key, path) {
     return jsonFetch(`https://api.stripe.com${path}`, {
-        headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' }
+        headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', 'Stripe-Version': stripeApi.API_VERSION }
     });
 }
 
@@ -76,11 +77,15 @@ async function stripeReferenceFromDispute(key, dispute) {
     const charge = typeof dispute?.charge === 'object'
         ? dispute.charge
         : await stripeGet(key, `/v1/charges/${encodeURIComponent(chargeId)}`);
-    const invoiceId = idOf(charge?.invoice);
-    if (!invoiceId) return null;
-    const invoice = typeof charge?.invoice === 'object'
-        ? charge.invoice
-        : await stripeGet(key, `/v1/invoices/${encodeURIComponent(invoiceId)}`);
+    const invoice = await stripeApi.invoiceForCharge({
+        invoices: { retrieve: id => stripeGet(key, `/v1/invoices/${encodeURIComponent(id)}`) },
+        invoicePayments: {
+            list: ({ payment, limit, expand }) => stripeGet(key, `/v1/invoice_payments?${new URLSearchParams([
+                ['payment[type]', payment.type], ['payment[payment_intent]', payment.payment_intent],
+                ['limit', String(limit)], ...expand.map(value => ['expand[]', value])
+            ])}`)
+        }
+    }, charge);
     return stripeInvoiceReference(invoice);
 }
 
@@ -359,8 +364,7 @@ async function reconcile(incidentId, actorUserId = null) {
         SET scope=COALESCE($2,scope),
             customer_id=COALESCE($3,customer_id),
             provider_subscription_id=COALESCE($4,provider_subscription_id),
-            provider_object_id=COALESCE($5,provider_object_id),
-            metadata=COALESCE(metadata,'{}'::jsonb)||$6::jsonb,
+            metadata=COALESCE(metadata,'{}'::jsonb)||$5::jsonb,
             updated_at=NOW()
         WHERE id=$1
     `, [
@@ -368,7 +372,6 @@ async function reconcile(incidentId, actorUserId = null) {
         resolvedScope,
         matchedCustomerId,
         reference,
-        current.objectId || null,
         JSON.stringify({ providerReconciliation: snapshot })
     ]);
 

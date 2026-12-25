@@ -68,6 +68,7 @@ assert.strictEqual(paypalEnded.status, 'CANCELLED',
     'billing policy must obtain remote lifecycle mechanics through the canonical provider contract');
   for (const transportDetail of [
     "require('stripe')",
+    "require('./stripe-api')",
     "require('./provider-settings')",
     "require('./provider-http')",
     '/v1/billing/subscriptions/',
@@ -76,7 +77,7 @@ assert.strictEqual(paypalEnded.status, 'CANCELLED',
     assert(!billing.includes(transportDetail),
       `billing policy must not own provider transport detail ${transportDetail}`);
   }
-  assert(provider.includes("require('stripe')")
+  assert(provider.includes("require('./stripe-api')")
     && provider.includes('/v1/billing/subscriptions/')
     && provider.includes('/v1/oauth2/token'),
     'provider adapter module must own Stripe and PayPal remote lifecycle mechanics');

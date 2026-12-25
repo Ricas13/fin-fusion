@@ -1,9 +1,8 @@
 'use strict';
 
-const Stripe = require('stripe');
-const buildInfo = require('../build-info');
 const providerSettings = require('./provider-settings');
 const providerHttp = require('./provider-http');
+const stripeApi = require('./stripe-api');
 const providerLifecycleState = require('./provider-lifecycle-state');
 
 function normalizeRefundStatus(provider, status) {
@@ -24,11 +23,7 @@ async function stripeClient() {
   const cfg = await providerSettings.get('stripe');
   const key = cfg.restrictedKey || cfg.apiKey || '';
   if (!key) throw new Error('Stripe is not configured.');
-  return new Stripe(key, {
-    apiVersion: '2026-06-24.dahlia',
-    appInfo: buildInfo.providerAppInfo(),
-    timeout: providerHttp.timeoutMs('stripe')
-  });
+  return stripeApi.createClient(key);
 }
 
 function paypalBaseUrl(config) {
