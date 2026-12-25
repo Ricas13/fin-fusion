@@ -76,8 +76,10 @@
   async function markAreaReadWithRetry(area,data){let lastError=null;for(const delay of [0,250,750,1500]){if(delay)await wait(delay);try{return await markAreaRead(area,data);}catch(error){lastError=error;}}throw lastError||new Error('Read acknowledgement failed');}
   function locallyClearedSnapshot(data,area){return {...data,counts:{...data.counts,[area]:0}};}
   async function acknowledgeCurrentArea(data){if(!areaForCurrentPage||Number(data?.counts?.[areaForCurrentPage]||0)<=0||!seenThroughFor(areaForCurrentPage,data))return data;try{await markAreaReadWithRetry(areaForCurrentPage,data);const cleared=locallyClearedSnapshot(data,areaForCurrentPage);apply(cleared);const fresh=await fetchSnapshot().catch(()=>null);if(fresh)apply(fresh);return fresh||cleared;}catch(_){return data;}}
-  async function refresh(){const data=await fetchSnapshot().catch(()=>null);if(!data)return null;apply(data);return acknowledgeCurrentArea(data);}
+  // A tab nobody is looking at asks for nothing, and catches up as soon as it is opened again.
+  async function refresh(){if(document.hidden)return null;const data=await fetchSnapshot().catch(()=>null);if(!data)return null;apply(data);return acknowledgeCurrentArea(data);}
   ensureSignalNodes();
   setTimeout(()=>refresh().catch(()=>{}),80);
   setInterval(()=>refresh().catch(()=>{}),15000);
+  document.addEventListener('visibilitychange',()=>refresh().catch(()=>{}));
 })();

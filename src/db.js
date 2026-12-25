@@ -95,6 +95,9 @@ function getPool() {
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: connectionTimeoutMs(),
         query_timeout: queryTimeoutMs(),
+        // PostgreSQL would otherwise compile each larger query before running it. With this shop's amount of data the compiling takes
+        // seconds and saves milliseconds.
+        options: '-c jit=off',
         ssl: sslConfig()
     });
 

@@ -24,7 +24,11 @@ function familyCapacity(plan,baseCapacity,variants){const list=Array.isArray(var
 async function decoratePlan(plan,{usage=planCapacity.usage}={}){
   const baseCapacity=await usage(plan.id).catch(soft('payments/access-variant-capacity usage', ()=>fallbackCapacity(plan))),raw=Array.isArray(plan.access_variants)?plan.access_variants:[];
   if(!raw.length)return{...plan,capacity:baseCapacity,preferred_access_variant:null};
-  const variants=await Promise.all(raw.map(async variant=>({...variant,capacity:await usage(plan.id,undefined,capacityOptions(plan,variant)).catch(soft('payments/access-variant-capacity usage', ()=>baseCapacity))}))),preferred=preferredVariant(plan,variants);
+  // Only the number of households changes how many places a choice needs. Every choice of streams takes the one place already counted.
+  const variants=await Promise.all(raw.map(async variant=>{
+    const options=capacityOptions(plan,variant);
+    return{...variant,capacity:options.households==null?baseCapacity:await usage(plan.id,undefined,options).catch(soft('payments/access-variant-capacity usage', ()=>baseCapacity))};
+  })),preferred=preferredVariant(plan,variants);
   return{...plan,base_capacity:baseCapacity,capacity:familyCapacity(plan,baseCapacity,variants),access_variants:variants,preferred_access_variant:preferred};
 }
 async function decoratePlans(plans,options={}){return Promise.all((Array.isArray(plans)?plans:[]).map(plan=>decoratePlan(plan,options)));}
