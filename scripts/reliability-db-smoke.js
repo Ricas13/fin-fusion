@@ -7,6 +7,8 @@ process.env.DATA_ENCRYPTION_KEY ||= '0123456789abcdef0123456789abcdef0123456789a
 process.env.JELLYFIN_ENCRYPTION_KEY ||= '1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 process.env.SESSION_SECRET ||= 'reliability-db-smoke-0123456789';
 process.env.NODE_ENV ||= 'test';
+// Fewer connections than the live worker has, so asking the servers together can never depend on having plenty.
+process.env.DB_POOL_SIZE = '2';
 
 const assert = require('assert');
 const fs = require('fs');
@@ -52,12 +54,13 @@ async function mediaServers() {
     const registry = require('../src/jellyfin/registry');
     const activity = require('../src/jellyfin/activity');
     const real = registry.request;
-    const servers = [], customer = (await query(`INSERT INTO customers(display_name) VALUES($1) RETURNING id`, [unique('reliability')])).rows[0].id;
+    const servers = [], viewers = {}, customer = (await query(`INSERT INTO customers(display_name) VALUES($1) RETURNING id`, [unique('reliability')])).rows[0].id;
     try {
         for (let i = 0; i < 3; i++) {
             const id = (await query(`INSERT INTO jellyfin_servers(name,slug,server_class,base_url,public_url,api_key_encrypted,enabled) VALUES($1,$1,'premium',$2,$2,$3,TRUE) RETURNING id`, [unique('server'), `https://${unique('s')}.example.invalid`, 'x'])).rows[0].id;
             servers.push(id);
-            await query(`INSERT INTO jellyfin_accounts(customer_id,server_id,jellyfin_user_id,jellyfin_username) VALUES($1,$2,$3,$3)`, [customer, id, unique('user')]);
+            viewers[id] = unique('user');
+            await query(`INSERT INTO jellyfin_accounts(customer_id,server_id,jellyfin_user_id,jellyfin_username) VALUES($1,$2,$3,$3)`, [customer, id, viewers[id]]);
         }
         const asked = new Set();
         let allAsked; const together = new Promise(resolve => { allAsked = resolve; });
@@ -66,12 +69,14 @@ async function mediaServers() {
             if (servers.every(id => asked.has(id))) allAsked();
             await Promise.race([together, new Promise((_, reject) => { setTimeout(() => reject(new Error('servers were asked one after another')), 3000).unref(); })]);
             if (serverId === servers[1]) throw new Error('server is down');
-            return [];
+            return [1, 2, 3, 4].map(n => ({ Id: `${serverId}-${n}`, UserId: viewers[serverId], DeviceId: `d${n}`, LastActivityDate: new Date().toISOString(), NowPlayingItem: { Id: `item${n}`, Name: 'Film', Type: 'Movie' }, PlayState: { PositionTicks: 1000 } }));
         };
         const result = await activity.runActivityPolicyCycle();
         assert.deepStrictEqual(result.serverFailures, [{ serverId: servers[1], error: 'server is down' }], 'only the server that failed is reported');
+        assert.strictEqual(result.observedStreams, 8, 'everything playing on the working servers is seen');
     } finally {
         registry.request = real;
+        await query('DELETE FROM playback_history WHERE server_id=ANY($1::uuid[])', [servers]);
         await query('DELETE FROM jellyfin_accounts WHERE server_id=ANY($1::uuid[])', [servers]);
         await query('DELETE FROM jellyfin_servers WHERE id=ANY($1::uuid[])', [servers]);
         await query('DELETE FROM customers WHERE id=$1', [customer]);
@@ -178,6 +183,8 @@ async function safetySuggestions() {
         await query(`UPDATE app_users SET totp_enabled=FALSE WHERE id=$1`, [admin]);
         const shown = (await attention.list()).filter(row => row.key.startsWith('suggestion:'));
         assert(shown.length >= 2 && shown.every(row => row.severity === 'info' && row.href.startsWith('/admin/')));
+        const table = require('../src/platform/admin-attention').table({ session: {} }, shown, { rows: [] }, false);
+        assert(table.includes('Acknowledge it to leave things as they are') && !table.includes('issue since'), 'a suggestion says how to dismiss it');
         await attention.setState('suggestion:admin-two-step', { status: 'acknowledged' });
         assert(!(await attention.list()).some(row => row.key === 'suggestion:admin-two-step'), 'acknowledging a suggestion settles it');
         await query(`INSERT INTO platform_settings(setting_key,setting_value) VALUES('platform','{"requireAdminTwoFactor":true}') ON CONFLICT(setting_key) DO UPDATE SET setting_value=platform_settings.setting_value||EXCLUDED.setting_value`);
