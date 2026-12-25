@@ -94,13 +94,16 @@ async function testProviderDeadlines() {
   const providerRecoverySource = fs.readFileSync(path.join(__dirname, '../src/payments/provider-operation-recovery.js'), 'utf8');
   assert.match(paypalSource, /providerHttp\.fetchJson\('paypal'/, 'PayPal native HTTP must use the deadline transport');
   assert.doesNotMatch(paypalSource, /await fetch\(/, 'PayPal must not retain unbounded native fetch calls');
-  assert.match(stripeSource, /timeout: providerHttp\.timeoutMs\('stripe'\)/, 'Stripe SDK client must have an application timeout');
+  const stripeApi = require('../src/payments/stripe-api');
+  assert.strictEqual(stripeApi.createClient('sk_test_timeout').getApiField('timeout'), providerHttp.timeoutMs('stripe'), 'Stripe SDK client must have an application timeout');
+  for (const [name, source] of Object.entries({ 'Stripe checkout': stripeSource, 'Recurring Stripe adapter': providerAdapterSource, 'Provider-operation recovery': providerRecoverySource })) {
+    assert.match(source, /stripeApi\.createClient\(/, `${name} must use the shared Stripe SDK client, which has an application timeout`);
+    assert.doesNotMatch(source, /require\('stripe'\)/, `${name} must not create a Stripe SDK client of its own`);
+  }
   assert.match(providerAdapterSource, /providerHttp\.fetchJson\('paypal'/, 'Recurring PayPal adapter HTTP must use the deadline transport');
   assert.doesNotMatch(providerAdapterSource, /await fetch\(/, 'Recurring provider adapters must not retain unbounded native fetch calls');
-  assert.match(providerAdapterSource, /timeout:\s*providerHttp\.timeoutMs\('stripe'\)/, 'Recurring Stripe adapter SDK client must have an application timeout');
   assert.match(billingControlSource, /providerContract\.recurring\(provider\)/, 'Billing control must delegate recurring provider transport through the canonical provider contract');
   assert.doesNotMatch(billingControlSource, /providerHttp\.fetchJson|require\('stripe'\)/, 'Billing policy must not reacquire provider transport mechanics');
-  assert.match(providerRecoverySource, /timeout:\s*providerHttp\.timeoutMs\('stripe'\)/, 'Provider-operation recovery Stripe SDK client must have an application timeout');
 }
 
 async function testDeletionBillingControl() {

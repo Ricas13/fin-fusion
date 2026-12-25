@@ -1,0 +1,5 @@
+suite=check:db
+index=18
+total=80
+command=node scripts/database-operational-hardening-db-smoke.js
+error=node scripts/database-operational-hardening-db-smoke.js failed with exit 1 after 0.0s

@@ -1,4 +1,5 @@
 const path = require('path');
+const { AsyncLocalStorage } = require('async_hooks');
 const { Pool } = require('pg');
 const { RESTORE_MAINTENANCE_LOCK } = require('./db-locks');
 
@@ -192,19 +193,58 @@ function isMutationSql(text) {
     return /^WITH\b/i.test(sql) && /\b(INSERT|UPDATE|DELETE|MERGE)\b/i.test(sql);
 }
 
+// One page may have fifty questions. Asked all at once they would take every connection, and the rest would be refused, along with
+// whatever other visitors asked at that moment. So a page has a few running at a time and keeps the others in its own queue. Once half
+// of the connections are in use it has only one running, so that every other visitor's page can start too. Nothing inside a transaction waits: it may hold the very rows the page's other questions need.
+const PAGE_CONNECTIONS = 6;
+const pageTurns = new AsyncLocalStorage();
+
+function shareConnections(_req, _res, next) {
+    return pageTurns.run({ running: 0, queue: [] }, next);
+}
+
+function mayStart(turns) {
+    if (!turns.running) return true;
+    if (turns.running >= PAGE_CONNECTIONS) return false;
+    const { max, total, idle, waiting } = poolStats(getPool());
+    return (max - total + idle - waiting) * 2 > max;
+}
+
+async function inTurn(ask) {
+    const turns = pageTurns.getStore();
+    if (!turns) return ask();
+    if (turns.queue.length || !mayStart(turns)) await new Promise(resolve => turns.queue.push(resolve));
+    else turns.running += 1;
+    try {
+        return await ask();
+    } finally {
+        turns.running -= 1;
+        while (turns.queue.length && mayStart(turns)) {
+            turns.running += 1;
+            turns.queue.shift()();
+        }
+    }
+}
+
 async function readQuery(text, params = []) {
     if (isMutationSql(text)) {
         throw new Error('readQuery cannot execute SQL classified as a mutation; use mutationQuery or transaction.');
     }
-    rejectIfPoolOverloaded('readQuery');
-    try {
-        return await getPool().query(text, params);
-    } catch (error) {
-        return wrapAcquisitionTimeout(error, 'readQuery');
-    }
+    return inTurn(async () => {
+        rejectIfPoolOverloaded('readQuery');
+        try {
+            return await getPool().query(text, params);
+        } catch (error) {
+            return wrapAcquisitionTimeout(error, 'readQuery');
+        }
+    });
 }
 
 async function mutationQuery(text, params = []) {
+    return inTurn(() => runMutation(text, params));
+}
+
+async function runMutation(text, params) {
     const client = await acquireClient('mutationQuery');
     try {
         await client.query('BEGIN');
@@ -229,7 +269,7 @@ async function transaction(fn) {
     try {
         await client.query('BEGIN');
         await client.query('SELECT pg_advisory_xact_lock_shared($1::bigint)', [RESTORE_MAINTENANCE_LOCK]);
-        const result = await fn(client);
+        const result = await pageTurns.exit(() => fn(client));
         await client.query('COMMIT');
         return result;
     } catch (err) {
@@ -260,6 +300,7 @@ module.exports = {
     poolMaxWaiting,
     poolOverloadError,
     rejectIfPoolOverloaded,
+    shareConnections,
     connectionAcquisitionTimedOut,
     query,
     readQuery,

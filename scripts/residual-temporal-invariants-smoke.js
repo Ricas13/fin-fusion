@@ -120,7 +120,9 @@ function main() {
     assert(billingSource.includes('expectedProviderPriceId') && billingSource.includes('Stripe price verification mismatch'), 'Canonical provider sync cannot enforce an expected Stripe Price.');
 
     const planChange = source('src/payments/customer-plan-change.js');
-    assert(planChange.includes("timeout:providerHttp.timeoutMs('stripe')"), 'Stripe plan-change calls must use the canonical provider HTTP deadline.');
+    const deadline = require('../src/payments/provider-http').timeoutMs('stripe');
+    assert(planChange.includes('stripeApi.createClient(') && !planChange.includes("require('stripe')"), 'Stripe plan-change calls must go through the shared Stripe client.');
+    assert.strictEqual(require('../src/payments/stripe-api').createClient('sk_test_deadline').getApiField('timeout'), deadline, 'Stripe plan-change calls must use the canonical provider HTTP deadline.');
     const immediate = section(planChange, 'async function setStripePlan', 'async function createLocalChange');
     assert(immediate.includes('let providerMutationAttempted=false'), 'Immediate Stripe plan changes must track whether a remote mutation may have happened.');
     assert(/providerMutationAttempted=true;\s*const updated=await client\.subscriptions\.update/.test(immediate), 'Immediate Stripe mutation ambiguity is not marked before the provider call.');

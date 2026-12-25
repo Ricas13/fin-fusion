@@ -3,6 +3,9 @@
 // The busiest admin and customer pages must ask the database for each thing once and find rows without reading whole tables,
 // and the quicker questions must still give the right answers.
 require('dotenv').config();
+// What the web service runs with.
+process.env.DB_POOL_SIZE = '20';
+process.env.DB_POOL_MAX_WAITING = '5';
 const assert = require('assert');
 const { runDbSmoke, unique, fixtureCustomer, fixturePlan, fixtureSubscription } = require('./test-fixture');
 const db = require('../src/db');
@@ -104,7 +107,39 @@ async function explain(text, values) {
     } finally { await client.query('ROLLBACK'); client.release(); }
 }
 
+// A page is refused nothing because of its own size, leaves connections for other visitors, and never waits for itself.
+async function pagesShareConnections() {
+    const page = run => new Promise((resolve, reject) => db.shareConnections(null, null, () => run().then(resolve, reject)));
+    const ask = (count, text = 'SELECT pg_sleep(0.002)') => Promise.allSettled(Array.from({ length: count }, () => query(text)));
+    const refused = results => results.filter(result => result.status === 'rejected').length;
+    let busiest = 0;
+    const watch = setInterval(() => { const { total, idle } = db.poolStats(db.getPool()); busiest = Math.max(busiest, total - idle); }, 1);
+    try {
+        assert.strictEqual(refused(await page(() => ask(120))), 0, 'one large page must get all of its answers');
+        assert(busiest > 1 && busiest <= 6, `one page must leave connections for others, it used ${busiest}`);
+        const crowd = await Promise.all(Array.from({ length: 15 }, () => page(() => ask(40))));
+        assert.strictEqual(refused(crowd.flat()), 0, 'fifteen large pages opened in the same instant must all get their answers');
+        const large = async () => (await Promise.all([ask(60), new Promise(resolve => setImmediate(resolve)).then(() => ask(60))])).flat();
+        assert(refused(await large()) > 0, 'without its share a page this size is refused some of its answers');
+        assert.strictEqual(refused(await page(large)), 0, 'with its share the same page is refused nothing');
+    } finally { clearInterval(watch); }
+    assert.strictEqual(refused(await page(() => ask(30, 'SELECT 1/0'))), 30, 'a failed question must not hold up the next one');
+    // The transaction holds what the page's other questions need, and asks one more before it lets go.
+    const LOCK = 'SELECT pg_advisory_xact_lock(774201)';
+    const finished = await page(async () => {
+        let locked;
+        const holding = new Promise(resolve => { locked = resolve; });
+        const work = db.transaction(async client => { await client.query(LOCK); locked(); await new Promise(resolve => setTimeout(resolve, 50)); await query('SELECT 1'); });
+        await holding;
+        const others = ask(8, LOCK);
+        const inTime = await Promise.race([work.then(() => true), new Promise(resolve => setTimeout(resolve, 3000, false))]);
+        return inTime && refused(await others) === 0;
+    });
+    assert.strictEqual(finished, true, 'a question asked during a transaction must not wait for the rest of the page');
+}
+
 runDbSmoke('page speed', async () => {
+    await pagesShareConnections();
     assert.strictEqual((await query('SHOW jit')).rows[0].jit, 'off', 'PostgreSQL must not compile each page question before running it');
     await capacityIsCountedOnce();
     await usersOverviewIsRight();
@@ -116,8 +151,8 @@ runDbSmoke('page speed', async () => {
         await query('INSERT INTO audit_log(action,entity_type,entity_id) VALUES($1,$2,$3)', [action, type, entity]);
     }
     let page;
-    const log = await planFor(async () => { page = await customer360(id); }, /FROM audit_log WHERE \(entity_type='customer'/);
-    assert(/Index Cond: .*'subscription'.*entity_id = ANY/.test(log), `a customer's page must go straight to their own entries in the admin log:\n${log}`);
+    const log = await planFor(async () => { page = await customer360(id); }, /FROM audit_log WHERE entity_type='customer'/);
+    assert(/Index Cond: .*'subscription'.*entity_id = \(/.test(log), `a customer's page must go straight to their own entries in the admin log:\n${log}`);
     const actions = JSON.stringify(page);
     assert(actions.includes('speed.customer') && actions.includes('speed.subscription') && !actions.includes('speed.other'), 'the page shows the log of the customer and of their subscriptions');
 

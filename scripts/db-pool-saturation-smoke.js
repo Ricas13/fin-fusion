@@ -22,6 +22,10 @@ assert(maintenanceMount >= 0 && sessionMount > maintenanceMount, 'DB overload ad
 assert(maintenance.includes('const pressure = poolStats();') && maintenance.includes('if (pressure.overloaded)'), 'pre-session request guard must reject an overloaded application pool');
 assert(maintenance.indexOf('if (pressure.overloaded)') < maintenance.indexOf("if (['GET','HEAD','OPTIONS'].includes(req.method))"), 'pool overload guard must cover authenticated GET/HEAD traffic, not only mutations');
 
+const shareMount = application.indexOf('app.use(shareConnections);');
+assert(shareMount > sessionMount && shareMount < application.indexOf('app.use(createFirstRunRouter());'), 'every page must take its share of the database connections before any page router runs');
+assert(application.indexOf('app.use(createWebhookRouter());') < shareMount, 'payment webhooks must not wait behind a page');
+
 assert.strictEqual(db.poolSize(undefined), 10, 'shared DB helper must retain its historical 10-connection fallback outside explicitly configured services');
 assert.strictEqual(db.poolSize('20'), 20, 'web pool size must accept the explicit production value');
 assert.strictEqual(db.poolSize('999'), 80, 'pool size must stay bounded');

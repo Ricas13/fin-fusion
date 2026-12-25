@@ -12,7 +12,7 @@ require('./platform/async-route-errors').install();
 const session = require('express-session');
 const PgStore = require('connect-pg-simple')(session);
 
-const { query, getPool, closePool } = require('./db');
+const { query, getPool, closePool, shareConnections } = require('./db');
 const firstRun = require('./auth/first-run-setup');
 const controller = require('./auth/staff-controller');
 const { guardSession } = require('./auth/session-guard');
@@ -285,6 +285,8 @@ function mountPlatform(app) {
   app.use(staffLoginRateLimit);
   app.use(customerAuthRateLimit);
   app.use(publicMutationRateLimit);
+  // Payment webhooks and playback above are not held back; from here on a page cannot take every database connection for itself.
+  app.use(shareConnections);
 
   app.use(createFirstRunRouter());
   app.get('/login', publicAbuseProtection.middleware, loginSetupGate, controller.loginPage);

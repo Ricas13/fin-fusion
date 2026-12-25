@@ -42,7 +42,7 @@ assert((headlineProfitSource.match(/dashboardLedger\.commerceRevenue/g)||[]).len
 
 assert(growthData.includes('before_count=0 AND after_count>0')&&growthData.includes('before_count>0 AND after_count=0'),'growth analytics must derive activation/churn from customer access transitions rather than mutable cancellation timestamps');
 assert(growthData.includes('COUNT(DISTINCT s.customer_id)::int active')&&growthData.includes('opening_active'),'active-subscriber and churn-rate series must be customer-level with an opening denominator');
-assert(growthData.includes("t.occurred_at<>f.first_at")&&growthView.includes('Reactivated'),'reactivations must be separated from first-time customers so net growth reconciles');
+assert(growthData.includes("t.occurred_at<>t.first_at")&&growthView.includes('Reactivated'),'reactivations must be separated from first-time customers so net growth reconciles');
 assert(growthData.includes('COALESCE(p.is_free_tier,FALSE)=FALSE')&&growthData.includes('COALESCE(p.is_addon,FALSE)=FALSE'),'headline subscriber growth must exclude free access and add-ons');
 assert(growthData.includes("s.source='stripe'")&&growthData.includes("provider_subscription_id,'') LIKE 'sub")&&growthData.includes("s.source='paypal'")&&growthData.includes("provider_subscription_id,'') LIKE 'I-%'"),'MRR trend must include only verified recurring Stripe/PayPal contract identities');
 assert(growthData.includes('GREATEST(0,EXTRACT(EPOCH FROM (')&&growthData.includes('LEAST(r.ended_at,gs+INTERVAL')&&growthData.includes('GREATEST(r.started_at,gs,$1::timestamptz)')&&growthData.includes('avg_concurrent')&&growthData.includes('bucket_seconds'),'stream history must use duration-weighted playback overlap instead of pretending session starts equal concurrency');
