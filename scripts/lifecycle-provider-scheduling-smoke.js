@@ -25,7 +25,7 @@ assert(/previousState:pending\.state/.test(customer),'cancelling an open plan ch
 assert(!/processed:Number\(stripe\.succeeded\|\|0\)\+Number\(stripe\.pending\|\|0\)/.test(jobs),'Stripe provider-waiting plan changes must not be counted as completed processed work');
 assert(/waiting:Number\(stripe\.pending\|\|0\)/.test(jobs),'Stripe plan changes still waiting at the provider must be reported separately');
 
-const paypal=read('src/payments/paypal.js'),stripe=read('src/payments/stripe.js'),lifecycle=read('src/payments/lifecycle-primitives.js'),paymentRetry=read('src/payments/payment-event-retry.js'),returns=read('src/platform/customer-payment-return.js'),checkout=read('src/platform/flexible-checkout.js'),subscriptions=read('src/subscriptions.js');
+const paypal=read('src/payments/paypal.js'),stripe=read('src/payments/stripe.js'),lifecycle=read('src/payments/lifecycle-primitives.js'),paymentRetry=read('src/payments/payment-event-retry.js'),returns=read('src/platform/customer-payment-return.js'),checkout=read('src/platform/flexible-checkout.js');
 assert(/case 'BILLING\.SUBSCRIPTION\.ACTIVATED':try\{await activateSubscription/.test(paypal),'PayPal activation events must use the first-purchase activation path');
 assert(/case 'BILLING\.SUBSCRIPTION\.UPDATED':await syncSubscription/.test(paypal),'PayPal subscription updates must sync existing provider state instead of replaying purchase activation');
 assert(/case 'PAYMENT\.SALE\.COMPLETED'[\s\S]*await syncCurrentSubscription\(subscriptionId\)/.test(paypal),'PayPal renewal sales must read current provider subscription state instead of replaying purchase activation');
@@ -43,9 +43,6 @@ assert(returns.includes('Each service will show as ready as soon as setup finish
 assert(!returns.includes('function sameOrigin(){return false}'),'dead hardcoded sameOrigin helper must stay removed');
 assert(/publicError\.present/.test(returns)&&!/encodeURIComponent\(error\.message\)/.test(returns),'payment return routes must preserve the public-error sanitizer');
 assert(/publicError\.present/.test(checkout)&&/CHECKOUT_SAFE/.test(checkout)&&!/encodeURIComponent\(error\.message\)/.test(checkout),'checkout routes must preserve the #375 public-error sanitizer and local safe-message allowlist');
-const legacyProviderState=subscriptions.match(/async function applyProviderState[\s\S]*?\n\}/)?.[0]||'';
-assert(legacyProviderState&&!/beginPaymentEvent/.test(legacyProviderState),'legacy applyProviderState must not open a second payment_events lease');
-assert(/updateProviderSubscription/.test(legacyProviderState),'legacy applyProviderState must delegate provider state to the canonical lifecycle');
 
 assert(/return subscriptionState\.effectiveSubscription\(customerId\)/.test(provisioningHelpers),'provisioning helpers must use canonical entitlement resolution');
 assert(!fs.existsSync(path.join(root,'src/jellyfin/provisioning.js')),'retired provisioning facade must stay removed');

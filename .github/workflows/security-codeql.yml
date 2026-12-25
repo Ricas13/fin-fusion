@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # A draft is checked once, when it is marked ready, instead of on every push while it is being worked on.
+    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: '17 4 * * 1'
 
@@ -17,6 +19,7 @@ permissions:
 
 jobs:
   analyze:
+    if: ${{ !github.event.pull_request.draft }}
     name: Analyze JavaScript/TypeScript
     runs-on: ubuntu-latest
     timeout-minutes: 20

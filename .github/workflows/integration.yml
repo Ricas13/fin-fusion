@@ -2,6 +2,8 @@ name: Integration
 
 on:
   pull_request:
+    # A draft is checked once, when it is marked ready, instead of on every push while it is being worked on.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 concurrency:
@@ -13,6 +15,7 @@ permissions:
 
 jobs:
   integration:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     services:
