@@ -55,7 +55,7 @@ assert(channelLinks.includes('alreadyLocked:true'), 'Discord unlink must revoke 
 assert(channelLinks.includes('previousDiscordUserId'), 'Discord unlink audit must retain the discarded identity for repairability');
 
 const emailOutbox = source('src/integrations/email-outbox.js');
-const emailClaim = between(emailOutbox, 'async function claimOne()', 'async function recordConfirmedFailure');
+const emailClaim = between(emailOutbox, 'async function claimOne(', 'async function recordConfirmedFailure');
 assert(emailOutbox.includes('quarantineStaleSending'), 'email outbox must quarantine ambiguous in-flight delivery');
 assert(emailClaim.includes("status IN ('pending','failed')"), 'email claim must only lease confirmed retryable states');
 assert(!emailClaim.includes("(status='sending' AND last_attempt_at"), 'email claim must not automatically reclaim an ambiguous sending row');

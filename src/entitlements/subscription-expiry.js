@@ -21,7 +21,7 @@ function recurringAutoRenewal(row) {
 function expiryDate(value) {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return 'soon';
-    return date.toLocaleDateString('en-GB', { dateStyle: 'long', timeZone: 'UTC' });
+    return date.toLocaleDateString('en-GB', { dateStyle: 'long' });
 }
 
 function selectExpiryMilestone(value, milestones, now = new Date()) {

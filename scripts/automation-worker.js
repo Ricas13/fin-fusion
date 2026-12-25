@@ -14,6 +14,7 @@ const dispatchPolicy = require('../src/automation/dispatch-policy');
 const providerSettings = require('../src/payments/provider-settings');
 const requestSettings = require('../src/integrations/request-service-settings');
 const emailSettings = require('../src/integrations/email-settings');
+const siteTime = require('../src/platform/site-time');
 
 const POLL_MS = Math.max(5000, Math.min(60000, Number(process.env.AUTOMATION_WORKER_POLL_MS || 15000)));
 const DB_POOL_SIZE = Math.max(1, Math.min(50, Number(process.env.DB_POOL_SIZE || 6)));
@@ -189,6 +190,8 @@ async function loop() {
         + `(maintenance=${CONNECTION_BUDGET.maintenanceLockPoolMax}, reconcile=${CONNECTION_BUDGET.reconciliationMax})`
     );
     while (!stopping) {
+        // Dates in messages use the timezone chosen in Settings, including after it is changed.
+        await siteTime.apply();
         try {
             await heartbeat();
             dispatchWake.beginCycle(runningJobs);

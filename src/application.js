@@ -16,6 +16,8 @@ const controller = require('./auth/staff-controller');
 const { guardSession } = require('./auth/session-guard');
 const { ownerBoundary } = require('./auth/owner-guard');
 const runtimeSettings = require('./platform/runtime-settings');
+const siteTime = require('./platform/site-time');
+const staticAssets = require('./platform/static-assets');
 const operationsSettings = require('./platform/operations-settings');
 const adminNav = require('./platform/admin-nav');
 const { mountAdminRoutes } = require('./platform/admin-route-composition');
@@ -272,7 +274,9 @@ function mountPlatform(app) {
   app.use(createStremioRuntimeRouter());
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
   app.use(express.json({ limit: '1mb' }));
-  app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: IS_PRODUCTION ? '1h' : 0 }));
+  app.use(staticAssets.serve({ version: app.locals.assetVersion, production: IS_PRODUCTION }));
+  app.use(staticAssets.versionHtml(app.locals.assetVersion));
+  app.use(siteTime.middleware);
   app.use(requestMaintenanceGuard);
   app.use(sessionMiddleware());
   app.use(guardSession);
@@ -355,9 +359,9 @@ function createApplication() {
   app.locals.adminNavActiveKey = adminNav.activeKey;
   app.locals.adminNavGroupFor = adminNav.groupFor;
   app.locals.adminNavSidebarKey = adminNav.sidebarKey;
-  // Static assets are intentionally cacheable in production. Version customer-facing
-  // asset URLs with the immutable release SHA so a zero-downtime deploy cannot leave
-  // an already-signed-in browser running stale JavaScript from the previous release.
+  // Static assets are intentionally cacheable in production. Every page's asset URLs carry
+  // the immutable release SHA (src/platform/static-assets.js) so a zero-downtime deploy cannot
+  // leave a browser running a stale stylesheet or script from the previous release.
   app.locals.assetVersion = String(process.env.CAPTAINFIN_BUILD_SHA || process.env.CAPTAINFIN_BUILD_TIME || 'dev');
   app.use(requestContext);
   app.use(securityHeaders);

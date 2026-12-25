@@ -43,7 +43,7 @@ async function absoluteFromConfiguredBase(path){const base=await baseUrl();if(!b
 async function sendSecurityMail({to,subject,title,text,actionLabel,actionUrl,eventLabel='Account security',tone='warn',dedupeKey=null}){
   await runtimeSettings.ensureLoaded();
   const site=runtimeSettings.siteName(),publicBaseUrl=await baseUrl();
-  await emailOutbox.enqueue({type:'portal_credential_confirmation',to,subject,text:`${text}\n\n${actionLabel}: ${actionUrl}`,html:renderProfessionalEmail({subject,title,text,eventLabel,tone,actionLabel,actionUrl,siteName:site,publicBaseUrl}),dedupeKey});
+  await emailOutbox.enqueue({urgent:true,type:'portal_credential_confirmation',to,subject,text:`${text}\n\n${actionLabel}: ${actionUrl}`,html:renderProfessionalEmail({subject,title,text,eventLabel,tone,actionLabel,actionUrl,siteName:site,publicBaseUrl}),dedupeKey});
 }
 async function requestPasswordChange(req){
   if(req.body.newPassword!==req.body.confirmPassword)throw new Error('New passwords do not match.');

@@ -29,7 +29,21 @@ function retryDelayMs(attempts) {
     return schedule[Math.min(schedule.length - 1, Math.max(0, Number(attempts || 1) - 1))];
 }
 
-async function enqueue({ type, to, subject, text, html = '', dedupeKey = null }) {
+// `urgent` is for mail someone is waiting for, such as a verification or password-reset link: it is sent straight away instead of
+// on the next scheduled pass. The queue still owns it, so if that attempt fails it is retried like any other message.
+async function enqueue({ urgent = false, ...message }) {
+    const row = await queue(message);
+    if (urgent && row?.status === 'pending') deliverSoon(row.id);
+    return row;
+}
+
+function deliverSoon(id, sender = emailSettings.send) {
+    return claimOne(id)
+        .then(row => row ? deliverOne(row, sender) : null)
+        .catch(error => { console.error('Immediate email delivery failed; the queue will retry it.', { id, error: String(error?.message || error).slice(0, 500) }); return null; });
+}
+
+async function queue({ type, to, subject, text, html = '', dedupeKey = null }) {
     const recipient = validEmail(to);
     const payload = {
         subject: cleanText(subject, 300),
@@ -74,16 +88,17 @@ async function quarantineStaleSending() {
     return result.rowCount;
 }
 
-async function claimOne() {
+async function claimOne(id = null) {
     return transaction(async client => {
         const found = await client.query(`
             SELECT id FROM notification_outbox
             WHERE channel='email'
               AND status IN ('pending','failed')
               AND next_attempt_at<=NOW()
+              AND ($1::text IS NULL OR id::text=$1::text)
             ORDER BY next_attempt_at,created_at
             FOR UPDATE SKIP LOCKED LIMIT 1
-        `);
+        `, [id == null ? null : String(id)]);
         if (!found.rowCount) return null;
         const claimed = await client.query(`
             UPDATE notification_outbox
@@ -204,4 +219,4 @@ async function counts() {
     return result.rows[0] || { total: 0, pending: 0, failed: 0, dead: 0, sent: 0, cancelled: 0 };
 }
 
-module.exports = { enqueue, deliverDue, deliverOne, retry, recent, counts, retryDelayMs, encryptPayload, decryptPayload, quarantineStaleSending, recordConfirmedFailure, recordUncertainDelivery, STALE_SENDING_MINUTES, UNCERTAIN_DELIVERY_ERROR };
+module.exports = { enqueue, deliverSoon, deliverDue, deliverOne, retry, recent, counts, retryDelayMs, encryptPayload, decryptPayload, quarantineStaleSending, recordConfirmedFailure, recordUncertainDelivery, STALE_SENDING_MINUTES, UNCERTAIN_DELIVERY_ERROR };
