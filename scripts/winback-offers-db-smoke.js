@@ -146,6 +146,24 @@ function assertRecoveryEmail() {
     assert.strictEqual(second.status, 'suppressed');
     assert.strictEqual(second.suppression_reason, '90_day_cooldown');
 
+    // Customers who pay term by term are invited back too, once the term has run out by itself.
+    const oneTime = async (name, { endedDaysAgo = 1, status = 'expired', refunded = false } = {}) => {
+        const person = await customer(name);
+        await paid(person.id, `ch_${name.replace(/ /g, '_')}`);
+        return (await query(`
+            INSERT INTO subscriptions(customer_id,plan_id,status,source,billing_mode,starts_at,current_period_end,provider_subscription_id,refund_terminated_at)
+            VALUES($1,$2,$3,'stripe','payment',NOW()-INTERVAL '40 days',NOW()-make_interval(days=>$4),$5,CASE WHEN $6 THEN NOW() END) RETURNING id
+        `, [person.id, monthly.id, status, endedDaysAgo, `pi_${name.replace(/ /g, '_')}`, refunded])).rows[0].id;
+    };
+    await query(`UPDATE winback_runtime SET one_time_activated_at=NOW()-INTERVAL '5 days'`);
+    const lapsed = await oneTime('One Time Lapsed');
+    const beforeLaunch = await oneTime('One Time Before Launch', { endedDaysAgo: 6 });
+    const refunded = await oneTime('One Time Refunded', { refunded: true });
+    const inGrace = await oneTime('One Time In Grace', { status: 'active', endedDaysAgo: 0 });
+    assert.strictEqual(await winback.discoverCandidates({ limit: 50 }), 1, 'only the lapsed one-time payer qualifies');
+    const oneTimeOffers = (await query(`SELECT trigger_subscription_id,trigger_reason FROM winback_offers WHERE trigger_subscription_id=ANY($1::uuid[])`, [[lapsed, beforeLaunch, refunded, inGrace]])).rows;
+    assert.deepStrictEqual(oneTimeOffers, [{ trigger_subscription_id: lapsed, trigger_reason: 'term_ended' }]);
+
     console.log('win-back offers database smoke: ok');
 })().finally(() => getPool().end()).catch(error => {
     console.error(error);

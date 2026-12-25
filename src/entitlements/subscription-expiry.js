@@ -5,6 +5,7 @@ const notificationDispatch = require('../integrations/notification-dispatch');
 const expiryPolicy = require('../integrations/notification-expiry-policy');
 const billingMode = require('../payments/subscription-billing-mode');
 const automaticFreeDowngradeRetry = require('./automatic-free-downgrade-retry');
+const { renewalGraceSql } = require('./subscription-state');
 
 const DEFAULT_WARNING_DAYS = Math.max(...expiryPolicy.DEFAULT_POLICY.milestones);
 const DEFAULT_PROVIDER_VERIFICATION_GRACE_HOURS = 48;
@@ -259,6 +260,7 @@ async function expireDueSubscriptions({ syncRecurring = null, now = new Date(), 
         }
     }
 
+    // Auto-renewing terms were settled with their provider above; a one-time term simply ends after the renewal grace.
     return transaction(async client => {
         const rows = await client.query(`
             WITH expired AS (
@@ -268,7 +270,8 @@ async function expireDueSubscriptions({ syncRecurring = null, now = new Date(), 
                   AND NOT (s.id=ANY($1::uuid[]))
                   AND (
                     (s.status IN('active','trialing','past_due','paused','cancelled')
-                     AND s.current_period_end+(COALESCE(s.service_extension_days,0)||' days')::interval<=NOW())
+                     AND s.current_period_end+(COALESCE(s.service_extension_days,0)||' days')::interval
+                         +CASE WHEN s.billing_mode='payment' THEN ${renewalGraceSql('s')} ELSE interval '0' END<=NOW())
                     OR
                     (s.status='expired' AND COALESCE(s.service_extension_days,0)>0
                      AND s.current_period_end+(s.service_extension_days||' days')::interval<=NOW())

@@ -265,4 +265,20 @@ assert.ok(adminSource.includes('csrf.verify(req)'), 'discovery and manual recove
   assert.ok(tableAt > detailsAt && tableAt < ending.indexOf('</details>'), 'ending term table must remain inside the disclosure');
 }
 
-console.log('Subscription discovery smoke passed.');
+// A PayPal response that never arrives must end the call instead of hanging the scan.
+(async () => {
+  const realFetch = global.fetch, realSetTimeout = global.setTimeout;
+  try {
+    let deadline = null;
+    global.setTimeout = (callback, ms) => { deadline = ms; return realSetTimeout(callback, 5); };
+    global.fetch = (_url, { signal }) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
+    await assert.rejects(discovery.paypalJson({ environment: 'live' }, 'token', '/v1/reporting/transactions?page=1'), error => error.code === 'timeout');
+    assert.ok(deadline > 0 && deadline <= 60000, 'the scan must use a bounded deadline');
+    global.setTimeout = realSetTimeout;
+    global.fetch = async () => new Response(JSON.stringify({ message: 'no reporting access' }), { status: 403 });
+    await assert.rejects(discovery.paypalJson({}, 'token', '/v1/reporting/transactions'), error => error.statusCode === 403 && /no reporting access/.test(error.message));
+    global.fetch = async () => new Response(JSON.stringify({ total_pages: 1, transaction_details: ['x'.repeat(2 * 1024 * 1024)] }), { status: 200 });
+    assert.equal((await discovery.paypalJson({}, 'token', '/v1/reporting/transactions')).total_pages, 1, 'a full transaction page is larger than an ordinary answer');
+  } finally { global.fetch = realFetch; global.setTimeout = realSetTimeout; }
+  console.log('Subscription discovery smoke passed.');
+})().catch(error => { console.error(error); process.exit(1); });

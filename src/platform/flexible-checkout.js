@@ -304,11 +304,12 @@ async function resumeExistingCheckout(customerId,provider,choice,discountCode){
   }
  }
 
- // PayPal holds an attached checkout for hours. Ask PayPal whether it was ever paid or approved; if it is conclusively
- // unpaid, release it so the customer can start the checkout they actually want. Anything uncertain keeps the lock.
+ // PayPal holds an attached checkout for hours. Ask PayPal where it stands: a payment the customer already approved for this
+ // same purchase is finished here, one that was never collected is released so they can start the checkout they actually
+ // want. Anything uncertain keeps the lock.
  if(existing.provider==='paypal'&&existing.provider_checkout_id&&!existing.provider_terminal_at){
   try{
-   const abandoned=await paypal.abandonCheckout(existing.provider_checkout_id);
+   const abandoned=await paypal.abandonCheckout(existing.provider_checkout_id,{completeApproved:sameTarget});
    if(abandoned?.internal)return abandoned;
    if(abandoned?.terminal){
     const stillOutstanding=await intents.getOutstandingForOwner('customer',customerId);

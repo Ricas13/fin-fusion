@@ -497,6 +497,8 @@ async function capacityPlacementAndDecisions(){
   const plan=await makePlan('capacity',{service:'jellyfin',capacity:1});
   await query('INSERT INTO plan_server_eligibility(plan_id,server_id,weight) VALUES($1,$2,100)',[plan.id,server.id]);
   const holder=await makeCustomer('holder');
+  // A media plan enforces its own limit only when it is managed; without this the fixture was full only on a database other tests had filled.
+  await query(`UPDATE plans SET inactivity_policy=COALESCE(inactivity_policy,'{}'::jsonb)||'{"mediaCapacityManaged":true}'::jsonb WHERE id=$1`,[plan.id]);
   const current=await insert(holder,plan,{start:-1,end:10,serverId:server.id,location:'London'});
   assert.equal((await planCapacity.usage(plan.id)).soldOut,true,'fixture: the holder fills the plan');
   assert.deepStrictEqual(await samePlanRepurchase.assessHolding(holder.id,plan.id),{current:true,lifetime:false,unprotectedIds:[]});
