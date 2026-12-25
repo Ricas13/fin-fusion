@@ -55,9 +55,9 @@ assert(!planLifecycleSource.includes('name="_lifecycleCheckboxes"'),'Unified pla
 assert(!planLifecycleSource.includes("editor-lifecycle"),'Unified plan editor must not own a per-plan lifecycle save action');
 assert(!fs.existsSync(path.join(root,'src/entitlements/plan-lifecycle-policy.js')),'Retired plan-level inactivity policy module must stay removed');
 
-// Global lifecycle settings own execution mode only. Thresholds are server-owned.
-assert.deepStrictEqual(lifecyclePolicyRuntime.normalize({enabled:true,dryRun:false,freeNoPlaybackDays:99,minimumPlaybackMinutes:999}),{enabled:true,dryRun:false},'Global lifecycle policy must ignore retired threshold fields');
-assert(lifecyclePolicySource.includes("const DEFAULTS = Object.freeze({ enabled: true, dryRun: false })"),'Global lifecycle defaults must contain execution switches only');
+// Global lifecycle settings own execution mode and the wait after repeated removals. Playback thresholds are plan-owned.
+assert.deepStrictEqual(lifecyclePolicyRuntime.normalize({enabled:true,dryRun:false,freeNoPlaybackDays:99,minimumPlaybackMinutes:999}),{enabled:true,dryRun:false,reclaimCooldownDays:7},'Global lifecycle policy must ignore retired threshold fields');
+assert(lifecyclePolicySource.includes("const DEFAULTS = Object.freeze({ enabled: true, dryRun: false, reclaimCooldownDays: 7 })"),'Global lifecycle defaults must contain execution switches and the return wait only');
 for(const field of ['free_first_playback_grace_days','free_playback_window_days','free_minimum_playback_minutes'])assert(inactivity.includes(field),`Free inactivity worker must read server-owned threshold ${field}`);
 assert(inactivity.includes("lifecyclePolicy = require('../entitlements/jellyfin-lifecycle-policy')")||inactivity.includes("lifecyclePolicy=require('../entitlements/jellyfin-lifecycle-policy')"),'Free inactivity worker must use the global execution-mode owner');
 assert(!inactivity.includes('planPolicy.')&&!inactivity.includes("plan-lifecycle-policy"),'Free inactivity worker must not recreate a plan-level policy layer');

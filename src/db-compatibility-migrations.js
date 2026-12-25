@@ -23,7 +23,8 @@ const REPEATABLE_COMPATIBILITY_MIGRATIONS = new Set([
   '20261128170000_retire_plisio_gateway.sql',
   '20261211120000_recurring_renewal_grace.sql',
   '20261225120000_one_time_payment_grace.sql',
-  '20261225121000_one_time_winback_offers.sql'
+  '20261225121000_one_time_winback_offers.sql',
+  '20261225122000_free_server_waiting_list.sql'
 ]);
 
 // Database functions the application calls that only a repeatable migration

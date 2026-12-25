@@ -19,6 +19,7 @@ const TRIAL_CLAIM_SAFE = [
 ];
 // Not failures: the access exists but has not been verified yet.
 const PENDING_ACTIVATION_CODES = new Set(['TRIAL_ACTIVATION_PENDING', 'FREE_CLAIM_ACTIVATION_PENDING']);
+const freeWaitlist = require('../entitlements/free-waitlist');
 const { createPublicHelpRouter } = require('./public-help');
 const { createPublicPagesRouter } = require('./public-pages');
 const { createAdminAutomationRouter } = require('./admin-automation');
@@ -164,6 +165,21 @@ function createRouter() {
             const { message } = publicError.present(error, { context: 'Free plan claim failed', fallback: 'Free Access could not be claimed.', safe: TRIAL_CLAIM_SAFE });
             const notice = PENDING_ACTIVATION_CODES.has(error?.code) ? 'message' : 'error';
             return res.redirect(`/account?${notice}=` + encodeURIComponent(message));
+        }
+    });
+
+    // Waiting list for a Free Server place. Joining when a place is already open simply takes it on the next automatic pass.
+    router.post('/account/free-waitlist/:action(join|leave)', trialFreeLimit, requireCustomer, mutationGuard, async (req, res) => {
+        try {
+            if (req.params.action === 'leave') {
+                await freeWaitlist.close(req.session.customerId, 'left');
+                return res.redirect('/account?message=' + encodeURIComponent('You have left the waiting list.') + '#plans');
+            }
+            const state = await freeWaitlist.join(req.session.customerId);
+            return res.redirect('/account?message=' + encodeURIComponent(`You are number ${state.position} on the Free Server waiting list. We will email you when your place is ready.`) + '#plans');
+        } catch (error) {
+            const { message } = publicError.present(error, { context: 'Free Server waiting list failed', fallback: 'The waiting list could not be updated. Please try again.' });
+            return res.redirect('/account?error=' + encodeURIComponent(message) + '#plans');
         }
     });
 

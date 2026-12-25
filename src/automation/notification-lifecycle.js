@@ -2,6 +2,7 @@
 
 const { query } = require('../db');
 const notificationDispatch = require('../integrations/notification-dispatch');
+const freeServerNotices = require('./free-server-notices');
 
 const STATE_KEY = 'notification_lifecycle_cursor_v1';
 const INITIAL_LOOKBACK_MS = 15 * 60 * 1000;
@@ -490,18 +491,32 @@ async function planChangeEvents(since, until, summary) {
 
 async function inactivityEvents(since, until, summary) {
     const result = await query(`
-        SELECT id,entity_id customer_id,metadata,created_at
-        FROM audit_log
-        WHERE action='customer.inactivity.disable_jellyfin' AND created_at>$1 AND created_at<=$2
-        ORDER BY created_at,id
+        SELECT a.id,a.entity_id customer_id,a.metadata,a.created_at,
+               COALESCE(NULLIF(c.display_name,''),u.username,c.email,'Customer') customer_name
+        FROM audit_log a
+        LEFT JOIN customers c ON c.id::text=a.entity_id
+        LEFT JOIN app_users u ON u.id=c.user_id
+        WHERE a.entity_type='customer'
+          AND a.action IN ('customer.inactivity.remove_jellyfin','customer.inactivity.finalize_free_plan')
+          AND a.created_at>$1 AND a.created_at<=$2
+        ORDER BY a.created_at,a.id
     `, [since, until]);
     for (const row of result.rows) {
-        const triggers = Array.isArray(row.metadata?.triggers) ? row.metadata.triggers.join('; ') : '';
+        const name = clean(row.customer_name, 200);
+        const reason = freeServerNotices.removalReason(row.metadata || {});
+        await emit(summary, {
+            eventType: 'customer.free_server.removed',
+            customerId: row.customer_id,
+            ...(await freeServerNotices.removalMessage(row.customer_id, row.metadata || {})),
+            dedupeKey: `free-server-removed:${row.id}`,
+            forceEmail: true
+        });
         await emit(summary, {
             eventType: 'customer.service.inactive',
             customerId: row.customer_id,
-            subject: 'Customer service disabled for inactivity',
-            text: `Jellyfin access was disabled by the configured inactivity policy for customer ${row.customer_id}.${triggers ? ` ${clean(triggers, 700)}` : ''}`,
+            subject: `Free Server place ended: ${name}`,
+            text: `${name} was removed from the Free Server for inactivity.`,
+            templatePayload: { service: 'Free Server', reason },
             dedupeKey: `customer-service-inactive:${row.id}`
         });
     }

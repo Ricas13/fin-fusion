@@ -256,6 +256,12 @@ function paymentFailed(payload, fallback) {
     };
 }
 
+const EVENT_LABELS = Object.freeze({
+    'customer.free_server.warning': 'Free Server reminder',
+    'customer.free_server.removed': 'Free Server',
+    'customer.free_server.place_ready': 'Free Server'
+});
+
 function genericTemplate(eventType, payload, fallback) {
     const subject = clean(fallback.subject, 300) || humanizeEventType(eventType);
     const text = clean(fallback.text, 12000) || 'There is an update to your account.';
@@ -266,7 +272,7 @@ function genericTemplate(eventType, payload, fallback) {
             subject,
             title: subject,
             text,
-            eventLabel: humanizeEventType(eventType),
+            eventLabel: EVENT_LABELS[eventType] || humanizeEventType(eventType),
             tone: /failed|disabled|removed|chargeback|disput/i.test(eventType) ? 'bad' : /expir|warning|attention/i.test(eventType) ? 'warn' : 'default',
             facts: facts(payload, ''),
             ...accountAction(payload)

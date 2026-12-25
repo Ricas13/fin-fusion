@@ -10,8 +10,8 @@ const available=rows=>async()=>rows;
 const decorate=async rows=>rows;
 const model=remaining=>async()=>makeState(remaining);
 const mockDb=async()=>{throw Error('Unexpected real DB access');};
-async function check(a,servers,want){
- const result=await publicFree.usage('free',mockDb,{modelUsage:model(a),eligibleServers:available(servers),decorateServers:decorate});
+async function check(a,servers,want,waiting=0){
+ const result=await publicFree.usage('free',mockDb,{modelUsage:model(a),eligibleServers:available(servers),decorateServers:decorate,waiting:async()=>waiting});
  assert.equal(result.remaining,want);
  assert.equal(result.soldOut,want===0);
  assert.equal(result.modelARemaining,a);
@@ -28,6 +28,9 @@ async function check(a,servers,want){
  // Model B's 'NULL/0 means unlimited' convention into public announcements.
  await check(2,[{max_users:null,capacity_users:0},{max_users:0,capacity_users:0}],0);
  await check(2,[{max_users:null,capacity_users:0},{max_users:4,capacity_users:3}],1);
+ // Open places are promised to the waiting list first, so only the surplus is advertised.
+ await check(3,[{max_users:50,capacity_users:47}],1,2);
+ await check(3,[{max_users:50,capacity_users:47}],0,5);
  // Only Free fleet plans are changed. Paid/other enforcement retains Model A.
  let eligibilityCalled=false;
  const paid=await publicFree.usage('paid',mockDb,{

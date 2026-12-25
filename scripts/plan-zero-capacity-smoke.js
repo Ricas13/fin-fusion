@@ -83,13 +83,21 @@ assert(!inactivity.includes('free-places-digest')&&!inactivity.includes('free_pl
 
 // /account reuses assigned credentials and private Stremio URLs; media credentials are managed in My Access.
 assert(customerDashboard.includes("notificationSettings.status().catch(()=>({}))")&&customerDashboard.includes("discordInviteUrl:deliverySettings.discordInviteUrl||''")&&customerDashboard.includes('stremioMetadataAddonUrl:deliverySettings.stremioMetadataAddonUrl'),'both /account render paths must receive the shared Discord invite and the ready dashboard must receive the optional Stremio metadata addon');
-assert(onboarding.includes('isFreePlan&&discordInviteUrl')&&onboarding.includes('Free Access is full.')&&onboarding.includes('>Subscribe</a>')&&onboarding.includes('Currently full'),'logged-in customers without active access must get the Discord Subscribe CTA only for a sold-out Free Server plan');
+const freePlace=read('views/customer/_free-place.ejs');
+assert(onboarding.includes("isFreePlan&&(soldOut||")&&onboarding.includes("include('_free-place')"),'logged-in customers without active access must get the waiting list only for a Free Server plan');
+{
+  const render=state=>ejs.render(freePlace,{csrfToken:'t',discordInviteUrl:'https://discord.example/invite',freePlace:{waiting:false,position:null,blockedUntilLabel:'',...state}});
+  const full=render({}),waiting=render({waiting:true,position:3}),blocked=render({blockedUntilLabel:'Friday 8 January'});
+  assert(full.includes('/account/free-waitlist/join')&&full.includes('https://discord.example/invite'),'a full Free Server must offer the waiting list and still link Discord');
+  assert(waiting.includes('number 3 on the waiting list')&&waiting.includes('/account/free-waitlist/leave')&&!waiting.includes('/join'),'a waiting customer must see their position and be able to leave');
+  assert(blocked.includes('from <strong>Friday 8 January</strong>')&&!blocked.includes('<form'),'a customer who must wait must see the date');
+}
 assert(storefront.includes('sectionAvailability')&&storefront.includes('state?.label'),'public storefront must use the authoritative capacity scarcity label');
 assert(access.includes('How to sign in')&&access.includes('Install an official <%= player %> app.')&&access.includes('<span>Server URL</span>')&&access.includes('<span>Username</span>')&&access.includes('Use the <%= player %> password you set here.'),'My Access must own official-client, assigned-server, username and chosen-password sign-in guidance for ready Jellyfin and Emby accounts');
 assert((dashboard.includes('stremioManifestUrl')||access.includes('data-stremio-manifest'))&&access.includes('manifest.json'),'Stremio onboarding must expose the private manifest on the customer account or My Access surface without depending on brittle markup details');
 assert(dashboard.includes('Install in Stremio')||access.includes('Install in Stremio'),'Stremio onboarding must preserve the primary install action');
 assert(dashboard.includes('Keep this link private.')||access.includes('Keep it private'),'Stremio onboarding must preserve the private-link warning');
-assert(dashboard.includes('freeSoldOut')&&dashboard.includes('discordInviteUrl')&&dashboard.includes('>Subscribe</a>')&&dashboard.includes('Currently full'),'active-account Free Server card must use the Discord invite only when sold out and configured');
+assert(dashboard.includes('freeSoldOut||freePlace.waiting')&&dashboard.includes("include('_free-place')"),'active-account Free Server card must offer the waiting list when sold out');
 assert(!dashboard.includes('7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club')&&!onboarding.includes('7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club')&&!customerDashboard.includes('7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club'),'Stremio metadata onboarding must never hardcode the retired addon URL');
 assert(/Download an official Jellyfin client: https:\/\/jellyfin\.org\/downloads\/\\n2\. Server URL:/.test(provisioningHelpers)&&provisioningHelpers.includes('Use the password you set under Jellyfin access')&&provisioningHelpers.includes('portal_username'),'the existing provisioned email must repeat the same official-client and chosen-password onboarding semantics');
 ejs.compile(onboarding,{filename:'views/customer/onboarding.ejs'});
@@ -188,9 +196,9 @@ ejs.compile(access,{filename:'views/customer/jellyfin.ejs'});
 
   const soldPlan={id:'free-plan',name:'Free Server',description:'Free access',service_type:'jellyfin',billing_interval:'month',price_minor:0,streams:1,capacity:{soldOut:true,label:'Currently full',kind:'sold'}};
   const soldWithInvite=storefrontRuntime.freeTierPanel(soldPlan,{logged:false,registrationOpen:true,discordInviteUrl:'https://discord.gg/captainfin'});
-  assert(soldWithInvite.includes('href="https://discord.gg/captainfin"')&&soldWithInvite.includes('>Subscribe</a>')&&soldWithInvite.includes('Free Access is full.')&&soldWithInvite.includes('we post when places open'));
+  assert(soldWithInvite.includes('href="https://discord.gg/captainfin"')&&soldWithInvite.includes('href="/account/register">Join the waiting list</a>')&&soldWithInvite.includes('Free Access is full right now.'),'a full Free Server must lead visitors to the waiting list and keep the Discord link');
   const soldWithoutInvite=storefrontRuntime.freeTierPanel(soldPlan,{logged:false,registrationOpen:true,discordInviteUrl:''});
-  assert(soldWithoutInvite.includes('Currently full')&&!soldWithoutInvite.includes('>Subscribe</a>'));
+  assert(soldWithoutInvite.includes('Join the waiting list')&&!soldWithoutInvite.includes('>Discord</a>'));
   assert.strictEqual(notificationSettingsRuntime.discordInviteUrl('https://discord.com/invite/captainfin'),'https://discord.com/invite/captainfin');
   assert.throws(()=>notificationSettingsRuntime.discordInviteUrl('https://example.com/invite/captainfin'),/Discord invite URL/);
 

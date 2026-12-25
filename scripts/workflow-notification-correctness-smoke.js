@@ -155,7 +155,12 @@ assert(jobs.includes('cursor:checkpoint.cursor.toISOString()'), 'failed lifecycl
 assert(lifecycleNotifications.includes("const STATE_KEY = 'notification_lifecycle_cursor_v1'"), 'notification lifecycle must persist a cursor');
 assert(lifecycleNotifications.includes("event_type='invoice.paid'"), 'Stripe paid invoices must produce renewal payment receipts');
 assert(lifecycleNotifications.includes("a.action='payment.subscription.activate'"), 'committed payment activations must produce payment receipts');
-assert(lifecycleNotifications.includes("action='customer.inactivity.disable_jellyfin'"), 'inactivity notifications must come from durable enforcement audit rows');
+assert(lifecycleNotifications.includes("a.action IN ('customer.inactivity.remove_jellyfin','customer.inactivity.finalize_free_plan')"), 'inactivity notifications must come from durable enforcement audit rows');
+{
+  // The alert once listened for an event name nothing wrote any more, so nobody was ever told. Every name it reads must be written.
+  const remover = fs.readFileSync(path.join(__dirname, '../src/automation/customer-inactivity-scoped.js'), 'utf8');
+  for (const action of ['customer.inactivity.remove_jellyfin', 'customer.inactivity.finalize_free_plan']) assert(remover.includes(`'${action}'`), `${action} must still be written by the inactivity remover`);
+}
 assert(lifecycleNotifications.includes("currentStatus === 'offline' && prior?.status !== 'offline'"), 'server offline notifications must be transition based');
 assert(lifecycleNotifications.includes("dedupeKey: `provisioning-failed:${row.customer_id}:${dateKey(row.last_success_at)}`"), 'provisioning failures must dedupe by failure episode');
 assert(lifecycleNotifications.includes("dedupeKey: `automation-error:${row.job_key}:${dateKey(row.last_success_at)}`"), 'automation failures must dedupe by failure episode');

@@ -7,6 +7,7 @@ const {query}=require('../db');
 const planCapacity=require('./plan-capacity');
 const serverChoice=require('../jellyfin/customer-server-choice');
 const userCapacity=require('../jellyfin/user-capacity');
+const freeWaitlist=require('./free-waitlist');
 
 function placeableFreeSeats(servers){
   return (Array.isArray(servers)?servers:[]).reduce((sum,server)=>{
@@ -23,7 +24,8 @@ function placeableFreeSeats(servers){
 async function usage(planId,db=query,{
   modelUsage=planCapacity.usage,
   eligibleServers=serverChoice.eligibleServers,
-  decorateServers=userCapacity.decorateServers
+  decorateServers=userCapacity.decorateServers,
+  waiting=freeWaitlist.waitingCount
 }={}){
   const state=await modelUsage(planId,db);
   if(state?.model!=='fleet_users'||state?.plan?.is_free_tier!==true ||
@@ -33,7 +35,9 @@ async function usage(planId,db=query,{
   const decorated=await decorateServers(eligible,db);
   const placeableRemaining=placeableFreeSeats(decorated);
   const modelARemaining=Math.max(0,Number(state.remaining)||0);
-  const remaining=Math.min(modelARemaining,placeableRemaining);
+  // Places people are already waiting for are promised to them, so they are not offered to everyone else.
+  const openPlaces=Math.min(modelARemaining,placeableRemaining);
+  const remaining=openPlaces?Math.max(0,openPlaces-await waiting(db)):0;
   const updated={...state,remaining,soldOut:remaining===0,
     modelARemaining,placeableRemaining};
   return{...updated,...planCapacity.scarcity(updated)};

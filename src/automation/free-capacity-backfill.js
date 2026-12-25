@@ -236,7 +236,14 @@ async function run({ limit = 100 } = {}) {
     }
   }
 
+  const waitlist = await require('../entitlements/free-waitlist').promote({ limit });
+  if (waitlist.failed) {
+    failed += waitlist.failed;
+    failures.push(`${waitlist.failed} waiting-list place(s) could not be given and will be retried.`);
+  }
+
   return {
+    waitlist,
     total: rows.length + claimRetries.total + orphanAccounts.length,
     processed: attempted + claimRetries.attempted + orphanAccounts.length,
     attempted,

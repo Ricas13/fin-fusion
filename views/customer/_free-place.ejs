@@ -1,0 +1,11 @@
+<%# Shown on the Free Server card when it cannot simply be claimed: a short wait, a waiting-list position, or the waiting list itself. %>
+<% if(freePlace.waiting){ %>
+  <div class="paymentNote"><strong>You are number <%= freePlace.position %> on the waiting list.</strong> Your place is set up automatically when it is your turn, and we will email you.</div>
+  <form class="plainForm" method="post" action="/account/free-waitlist/leave"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="button secondary full" type="submit">Leave the waiting list</button></form>
+<% } else if(freePlace.blockedUntilLabel){ %>
+  <div class="paymentNote">You can take a new Free Server place from <strong><%= freePlace.blockedUntilLabel %></strong>.</div>
+<% } else { %>
+  <div class="paymentNote">Free Access is full right now. Join the waiting list and the next free place is yours when your turn comes.</div>
+  <form class="plainForm" method="post" action="/account/free-waitlist/join"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="button free full" type="submit">Join the waiting list</button></form>
+  <% if(typeof discordInviteUrl!=='undefined'&&discordInviteUrl){ %><div class="accessMeta">Or follow openings on <a href="<%= discordInviteUrl %>" target="_blank" rel="noopener noreferrer">Discord</a>.</div><% } %>
+<% } %>

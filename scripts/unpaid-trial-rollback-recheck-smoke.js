@@ -63,6 +63,7 @@ async function runQuery(sql, params = []) {
   if (/^SELECT code FROM plans/.test(text)) return { rows: [{ code: 'free' }], rowCount: 1 };
   if (/^SELECT 1 FROM subscriptions WHERE customer_id=\$1 AND plan_id=\$2/.test(text)) return { rows: [], rowCount: 0 };
   if (/FROM platform_settings/.test(text)) return { rows: [], rowCount: 0 };
+  if (/AS removals,.* FROM audit_log/.test(text)) return { rows: [{ removals: 0, last_removed_at: null }], rowCount: 1 };
   if (/^SELECT s\.service_type_snapshot,p\.service_type,p\.name FROM subscriptions/.test(text)) return { rows: [], rowCount: 0 };
   if (/^SELECT id FROM customers/.test(text)) return { rows: [{ id: CUSTOMER }], rowCount: 1 };
   if (/LEFT JOIN customer_entitlement_overrides o .* FOR UPDATE OF s/.test(text)) return { rows: [], rowCount: 0 };

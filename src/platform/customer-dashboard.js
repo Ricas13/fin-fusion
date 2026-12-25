@@ -1,5 +1,7 @@
 'use strict';
 const express=require('express');
+const freeWaitlist=require('../entitlements/free-waitlist');
+const siteTime=require('./site-time');
 const {query}=require('../db');
 const customers=require('../customers');
 const stripe=require('../payments/stripe');
@@ -132,6 +134,15 @@ async function recentFreeInactivityRemoval(customerId){
   `,[customerId]);
   return result.rows[0]||null;
 }
+async function freePlaceState(customerId){
+  try{
+    const state=await freeWaitlist.statusFor(customerId);
+    return{...state,blockedUntilLabel:state.blockedUntil?await siteTime.formatDate(state.blockedUntil):''};
+  }catch(error){
+    console.warn('Free Server waiting-list state failed:',error.message);
+    return{waiting:false,position:null,blockedUntilLabel:''};
+  }
+}
 function returningAccessPage(req,status){const site=runtimeSettings.siteName(),copy='A Jellyfin profile tied to your current active plan was cleaned up while inactive. You can restore that profile without changing your plan.';return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Restore access · ${esc(site)}</title><link rel="icon" href="/branding/favicon"><link rel="stylesheet" href="/css/customer-portal.css"><style>body{margin:0;background:#0d1117;color:#e8edf3}.restoreMain{width:min(580px,calc(100% - 28px));margin:0 auto;padding:48px 0}.restoreCard{padding:24px}.restoreActions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}.plainForm{margin:0}</style></head><body><main class="restoreMain"><section class="panel restoreCard"><div class="eyebrow">Welcome back</div><h1>Restore Jellyfin profile?</h1><p>${esc(copy)}</p><p class="accessMeta">Opening this page did not change your account or contact Jellyfin. Restoration only starts when you choose Restore profile.</p><p class="accessMeta">This option is only for a profile cleanup on an active plan. Free Server access removed for inactivity is not retained or restorable.</p><div class="restoreActions"><form class="plainForm" method="post" action="/account/provisioning/retry"><input type="hidden" name="_csrf" value="${esc(csrf.token(req))}"><button class="button primary" type="submit">Restore profile</button></form><a class="button secondary" href="/account?skipRestore=1">Continue without restoring</a></div></section></main></body></html>`;}
 
 function createCustomerDashboardRouter(){
@@ -198,7 +209,7 @@ function createCustomerDashboardRouter(){
       const customerId=req.session.customerId;
       const returnStatus=await cleanupReturn.returningCustomerStatus(customerId).catch(error=>({eligible:false,error:error.message}));
       if(returnStatus.eligible&&req.query.skipRestore!=='1'){res.setHeader('Cache-Control','no-store, private, max-age=0');res.setHeader('Pragma','no-cache');return res.send(returningAccessPage(req,returnStatus));}
-      const [portal,currency,requestAccess,requestConfig,rawProvisioningState,renewalSubscription,openPlanChange,deliverySettings,queuedPaidPurchases]=await Promise.all([
+      const [portal,currency,requestAccess,requestConfig,rawProvisioningState,renewalSubscription,openPlanChange,deliverySettings,queuedPaidPurchases,freePlace]=await Promise.all([
         customers.getCurrentCustomerPortal(customerId),
         planPricing.platformDefaultCurrency(),
         requestUserSync.requestAccessForCustomer(customerId),
@@ -207,7 +218,8 @@ function createCustomerDashboardRouter(){
         planChange.currentRecurring(customerId).catch(()=>null),
         planChange.pendingForCustomer(customerId).catch(()=>null),
         notificationSettings.status().catch(()=>({})),
-        queuedPurchases.listForCustomer(customerId)
+        queuedPurchases.listForCustomer(customerId),
+        freePlaceState(customerId)
       ]);
       if(!portal)throw new Error('Customer portal state is unavailable.');
       const accessSnapshot=portal.accessSnapshot,primaryAccess=accessSnapshot.primary,freeAccess=accessSnapshot.free,stremioAccess=accessSnapshot.stremio,embyAccess=accessSnapshot.emby;
@@ -233,10 +245,10 @@ function createCustomerDashboardRouter(){
           :incompleteFreePlan
             ?'You do not currently have a Free Server plan. Choose an available plan below if you want access again.'
             :null;
-        return res.render('customer/onboarding',{portal,plans,...paymentFlags,currency,openCheckout,navOptions,csrfToken:csrf.token(req),siteName:runtimeSettings.siteName(),message:req.query.message||noPlanMessage,error:req.query.error||returnStatus.error||null,discordInviteUrl:deliverySettings.discordInviteUrl||''});
+        return res.render('customer/onboarding',{portal,plans,...paymentFlags,currency,openCheckout,navOptions,csrfToken:csrf.token(req),siteName:runtimeSettings.siteName(),message:req.query.message||noPlanMessage,error:req.query.error||returnStatus.error||null,freePlace,discordInviteUrl:deliverySettings.discordInviteUrl||''});
       }
       const jellyfinPlan=effectiveCurrentPlan||effectiveFreePlan||null,delivery=deliveryType(jellyfinPlan),hasJellyfin=Boolean(jellyfinPlan&&['jellyfin','bundle'].includes(delivery)),hasStremio=Boolean(stremioPlan),hasEmby=Boolean(embyPlan&&!embyPlan.blocked),jellyfinAccounts=portal.accounts.filter(account=>String(account.media_server_type||'jellyfin')==='jellyfin'),embyAccounts=portal.accounts.filter(account=>String(account.media_server_type||'jellyfin')==='emby'),[links,stremioHousehold]=await Promise.all([stremioLinks(req,customerId,hasStremio),stremioHouseholdForCustomer(customerId,hasStremio)]),provisioningState=rawProvisioningState?{...rawProvisioningState,last_error:customerProvisioningMessage(rawProvisioningState)}:null,libraryProfiles=await libraryProfilesForPortal(customerId,portal),welcome=onboardingMessage({...portal,accounts:jellyfinAccounts},jellyfinPlan),message=req.query.message||welcome||null;
-      return res.render('customer/dashboard',{portal,plans,queuedPaidPurchases,currentAccessRows:accessRows,currentPlan:jellyfinPlan,freePlan:effectiveFreePlan,stremioPlan,embyPlan,renewalSubscription,openPlanChange,openCheckout,...paymentFlags,currency,navOptions,overseerrUrl:runtimeSettings.overseerrUrl(),requestAccess,requestSyncConfigured:requestConfig.configured,libraryProfiles,provisioningState,csrfToken:csrf.token(req),siteName:runtimeSettings.siteName(),message,error:req.query.error||returnStatus.error||null,welcome:req.query.welcome==='1',hasJellyfin,hasStremio,hasEmby,jellyfinAccounts,embyAccounts,stremioHousehold,stremioInstallUrl:links.installUrl,stremioManifestUrl:links.manifestUrl,discordInviteUrl:deliverySettings.discordInviteUrl||'',stremioMetadataAddonUrl:deliverySettings.stremioMetadataAddonUrl||''});
+      return res.render('customer/dashboard',{portal,plans,queuedPaidPurchases,currentAccessRows:accessRows,currentPlan:jellyfinPlan,freePlan:effectiveFreePlan,stremioPlan,embyPlan,renewalSubscription,openPlanChange,openCheckout,...paymentFlags,currency,navOptions,overseerrUrl:runtimeSettings.overseerrUrl(),requestAccess,requestSyncConfigured:requestConfig.configured,libraryProfiles,provisioningState,csrfToken:csrf.token(req),siteName:runtimeSettings.siteName(),message,error:req.query.error||returnStatus.error||null,welcome:req.query.welcome==='1',hasJellyfin,hasStremio,hasEmby,jellyfinAccounts,embyAccounts,stremioHousehold,stremioInstallUrl:links.installUrl,stremioManifestUrl:links.manifestUrl,freePlace,discordInviteUrl:deliverySettings.discordInviteUrl||'',stremioMetadataAddonUrl:deliverySettings.stremioMetadataAddonUrl||''});
     }catch(error){return next(error);}
   });
   r.post('/account/provisioning/retry',requireCustomer,async(req,res)=>{if(!csrf.verify(req))return res.redirect('/account?error='+encodeURIComponent('Invalid or expired security token'));try{const customerId=req.session.customerId,restored=await cleanupReturn.restoreReturningCustomer(customerId,{reconcile:provisioning.reconcileCustomer});if(restored.restored)return res.redirect('/account?welcome=1&message='+encodeURIComponent('Your Jellyfin access has been restored.'));const outcome=await provisioning.reconcileCustomer(customerId);if(outcome?.active&&(outcome?.account?.id||outcome?.emby?.account?.id||outcome?.stremio?.status==='active'))return res.redirect('/account?welcome=1&message='+encodeURIComponent('Your streaming access has been refreshed.'));const state=await provisioning.control.getCustomerState(customerId).catch(()=>null),safe=customerProvisioningMessage(state)||'Your streaming access has not completed yet. We will keep retrying automatically.';return res.redirect('/account?welcome=1&error='+encodeURIComponent(safe));}catch(error){const safe=customerProvisioningMessage({status:'failed',last_error:error?.message||error})||'Your streaming access has not completed yet. We will keep retrying automatically.';return res.redirect('/account?welcome=1&error='+encodeURIComponent(safe));}});

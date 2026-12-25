@@ -232,6 +232,7 @@ module.exports = {
       "node scripts/revenue-integrity-admin-pin-db-smoke.js",
       "node scripts/lifecycle-integrity-smoke.js",
       "node scripts/free-access-registration-reservation-db-smoke.js",
+      "node scripts/free-server-fairness-db-smoke.js",
       "node scripts/platform-coherence-db-smoke.js",
       "node scripts/marketing-segments-db-smoke.js",
       "node scripts/whatsapp-removal-completeness-db-smoke.js",

@@ -10,6 +10,7 @@ const subscriptionTermination = require('../payments/subscription-termination');
 const provisioning = require('../jellyfin/resilient-provisioning');
 const activityTrust = require('../jellyfin/activity-trust');
 const base = require('./customer-inactivity');
+const freeServerNotices = require('./free-server-notices');
 
 function intEnv(name, fallback, min, max) {
     const value = Number.parseInt(process.env[name] || '', 10);
@@ -519,6 +520,8 @@ async function removeEligibleAccount(row, actorUserId) {
                 lastPlaybackAt: row.last_playback_at || null,
                 playbackMinutes: Math.floor(Number(row.playback_seconds || 0) / 60),
                 triggers: row.triggers,
+                rule: row.has_playback ? 'usage' : 'first_play',
+                policy: row.policy,
                 portalAccountPreserved: true,
                 freePlanEnded: true,
                 activePlanRetained: false,
@@ -627,6 +630,9 @@ async function runPlanRules({ actorUserId = null } = {}) {
         }
     }
 
+    // Tell people whose place is at risk while there is still time to keep it.
+    const warnings = await freeServerNotices.warnAtRisk(rows.filter(row => serverTelemetry[String(row.server_id)]?.ready));
+
     const telemetry = telemetrySummary(worker, serverTelemetry);
     const warning = deferred
         ? `${deferred} eligible Free Server removal(s) deferred by the ${MAX_ENFORCEMENTS_PER_RUN}-account throughput cap.`
@@ -637,8 +643,9 @@ async function runPlanRules({ actorUserId = null } = {}) {
         eligible: eligible.length,
         enforced,
         wouldRemove,
-        failed: failed + Number(detachedFinalization.failed || 0),
+        failed: failed + warnings.failed + Number(detachedFinalization.failed || 0),
         finalizedPlanClosures: detachedFinalization.finalized,
+        warned: warnings.warned,
         deferred,
         safetySkipped,
         warning,

@@ -3,7 +3,8 @@
 const { query, transaction } = require('../db');
 
 const KEY = 'jellyfin_lifecycle_policy_v2';
-const DEFAULTS = Object.freeze({ enabled: true, dryRun: false });
+// reclaimCooldownDays: wait before a repeatedly removed customer can take another Free Server place (0 turns it off).
+const DEFAULTS = Object.freeze({ enabled: true, dryRun: false, reclaimCooldownDays: 7 });
 const SAFE_UNCONFIGURED = Object.freeze({ enabled: false, dryRun: true });
 
 function bool(value, fallback = false) {
@@ -11,10 +12,16 @@ function bool(value, fallback = false) {
     return value === true || ['true','1','on','yes'].includes(String(value).toLowerCase());
 }
 
+function days(value, fallback) {
+    const number = value === undefined || value === null || value === '' ? NaN : Number(value);
+    return Number.isInteger(number) && number >= 0 && number <= 90 ? number : fallback;
+}
+
 function normalize(value = {}) {
     return {
         enabled: bool(value.enabled, DEFAULTS.enabled),
-        dryRun: bool(value.dryRun, DEFAULTS.dryRun)
+        dryRun: bool(value.dryRun, DEFAULTS.dryRun),
+        reclaimCooldownDays: days(value.reclaimCooldownDays, DEFAULTS.reclaimCooldownDays)
     };
 }
 
