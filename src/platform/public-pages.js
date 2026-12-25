@@ -1,4 +1,5 @@
 'use strict';
+const { soft } = require('./soft-failure');
 const express=require('express');
 const customers=require('../customers');
 const runtimeSettings=require('./runtime-settings');
@@ -15,8 +16,8 @@ function card(title,copy){return `<article class="infoCard"><h2>${esc(title)}</h
 async function baseData(req){
   await runtimeSettings.ensureLoaded();
   const [support,plans]=await Promise.all([
-    supportPolicy.get().catch(()=>({})),
-    customers.listPublicPlans().catch(()=>[])
+    supportPolicy.get().catch(soft('platform/public-pages supportPolicy.get', ()=>({}))),
+    customers.listPublicPlans().catch(soft('platform/public-pages customers.listPublicPlans', ()=>[]))
   ]);
   return{
     site:runtimeSettings.siteName(),

@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const { query } = require('../db');
 const registry = require('./registry');
 const provisioning = require('./resilient-provisioning');
@@ -246,13 +247,13 @@ async function rollbackStrandedUnpaidJellyfinTrial(customerId, originalError = n
 }
 
 async function ensureFailureBackoff(customerId, error) {
-    let state = await provisioning.control.getCustomerState(customerId).catch(() => null);
+    let state = await provisioning.control.getCustomerState(customerId).catch(soft('jellyfin/jobs provisioning.control.getCustomerState', () => null));
     if (!['failed', 'blocked'].includes(String(state?.status || ''))) {
         const classified = provisioning.control.classifyError(error);
         await provisioning.control.markCustomerProblem(customerId, classified.status, error).catch(markError => {
             console.error(`Unable to persist entitlement failure backoff for ${customerId}:`, markError.message);
         });
-        state = await provisioning.control.getCustomerState(customerId).catch(() => state);
+        state = await provisioning.control.getCustomerState(customerId).catch(soft('jellyfin/jobs provisioning.control.getCustomerState', () => state));
     }
     return state;
 }

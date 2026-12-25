@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const { query, transaction } = require('../db');
 const durableCreation = require('../jellyfin/durable-account-creation');
 const compensation = require('../jellyfin/provisioning-compensation');
@@ -121,7 +122,7 @@ async function resolveLegacyIntentLane(intent, authority) {
             UPDATE jellyfin_server_placement_leases
             SET access_lane=COALESCE(access_lane,$3),updated_at=NOW()
             WHERE customer_id=$1 AND server_id=$2
-        `, [intent.customer_id, intent.server_id, accessLane]).catch(() => {});
+        `, [intent.customer_id, intent.server_id, accessLane]).catch(soft('automation/jellyfin-creation-intent-recovery jellyfin_server_placement_leases'));
         return updated.rows[0];
     }
     return { ...intent, access_lane: accessLane };

@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const { query } = require('../db');
 const jobHealth = require('../automation/job-health');
 const jobRegistry = require('../automation/jobs');
@@ -374,7 +375,7 @@ function recentJobActions(rows, limit = 5) {
 }
 
 async function recentAutomation(rows) {
-  const audit = await inactivityAuditActions(4).catch(() => []);
+  const audit = await inactivityAuditActions(4).catch(soft('platform/admin-dashboard-control-center inactivityAuditActions', () => []));
   const combined = [...audit, ...recentJobActions(rows, 6)]
     .sort((a, b) => dateMs(b.at) - dateMs(a.at));
   const seen = new Set();

@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const crypto = require('crypto');
 const { query, transaction } = require('../db');
 const client = require('./source-client');
@@ -156,7 +157,7 @@ async function tokenFor(source, entitlement, { returnContext = false } = {}) {
       }
     );
     if (source.jellyfin_user_id && String(auth.jellyfinUserId) !== String(source.jellyfin_user_id)) {
-      await client.logoutToken(auth.baseUrl, auth.accessToken, source.name || source.jellyfin_username || 'Media server', auth.mediaServerType).catch(() => {});
+      await client.logoutToken(auth.baseUrl, auth.accessToken, source.name || source.jellyfin_username || 'Media server', auth.mediaServerType).catch(soft('stremio/external-playback-token client.logoutToken'));
       const error = new Error('External source authentication returned a different media-server user. Reconnect this source.');
       error.code = 'STREMIO_SOURCE_IDENTITY_CHANGED';
       throw error;
@@ -200,7 +201,7 @@ async function tokenFor(source, entitlement, { returnContext = false } = {}) {
       const token=client.decryptToken(stored.token_encrypted);
       return returnContext?{token,source}:token;
     } catch (error) {
-      await client.logoutToken(auth.baseUrl, auth.accessToken, source.name || source.jellyfin_username || 'Media server', auth.mediaServerType).catch(() => {});
+      await client.logoutToken(auth.baseUrl, auth.accessToken, source.name || source.jellyfin_username || 'Media server', auth.mediaServerType).catch(soft('stremio/external-playback-token client.logoutToken'));
       throw error;
     }
   })));
@@ -310,11 +311,11 @@ async function revokeDue({ limit = 100 } = {}) {
       });
     } catch (error) {
       failed += 1;
-      const latest = await current(row.source_id, row.entitlement_id).catch(() => null);
+      const latest = await current(row.source_id, row.entitlement_id).catch(soft('stremio/external-playback-token current', () => null));
       if (latest) await query(`UPDATE stremio_external_playback_tokens
         SET last_revoke_attempt_at=NOW(),revoke_attempt_count=revoke_attempt_count+1,last_error=$2,
             expires_at=NOW()+($3||' minutes')::interval
-        WHERE id=$1`, [latest.id, compactError(error), String(RETRY_MINUTES)]).catch(() => {});
+        WHERE id=$1`, [latest.id, compactError(error), String(RETRY_MINUTES)]).catch(soft('stremio/external-playback-token stremio_external_playback_tokens'));
       console.error(`External Stremio playback-token revocation failed for ${row.source_name || row.source_id}:`, compactError(error));
     }
   }

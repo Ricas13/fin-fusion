@@ -1,4 +1,5 @@
 'use strict';
+const { soft } = require('./soft-failure');
 const express=require('express');
 const freeWaitlist=require('../entitlements/free-waitlist');
 const siteTime=require('./site-time');
@@ -96,7 +97,7 @@ function durationLabel(plan){const interval=String(plan?.billing_interval||''),l
 // Mirrors the server-rendered Extend forms, so rebuilding a plan card in the
 // browser never takes away the holder's way to add time.
 async function extensionState(customerId,plan,kind,enabled){
-  const held=await samePlanRepurchase.currentPaidSubscription(customerId,plan).catch(()=>null);if(!held)return null;
+  const held=await samePlanRepurchase.currentPaidSubscription(customerId,plan).catch(soft('platform/customer-dashboard samePlanRepurchase.currentPaidSubscription', ()=>null));if(!held)return null;
   const quantity=planChange.subscriptionAccessQuantity(held,kind),own=plan.access_variants.find(variant=>variantCapacity.variantQuantity(plan,variant)===quantity);
   const providers=Array.from(new Set(variantPaymentOptions(own,enabled).map(option=>option.provider)));
   return providers.length?{subscriptionId:subscriptionId(held),quantity,durationLabel:durationLabel(plan),providers}:null;
@@ -107,7 +108,7 @@ async function customerVariantState(customerId){
   const plans=(await catalogPlans()).filter(plan=>plan.sale_ready!==false),enabled={stripe:stripe.enabled(),paypal:paypal.enabled()};
   return Promise.all(plans.filter(plan=>Array.isArray(plan.access_variants)&&plan.access_variants.length>1).map(async plan=>{
     let recurringUnknown=false;
-    const current=await planChange.currentRecurring(customerId,plan).catch(()=>{recurringUnknown=true;return null;}),samePlan=Boolean(current&&String(current.plan_id)===String(plan.id)),kind=plan.access_variant_kind||accessVariants.variantKind(plan),extension=await extensionState(customerId,plan,kind,enabled),currentQuantity=samePlan?planChange.subscriptionAccessQuantity(current,kind):null,heldQuantity=currentQuantity||extension?.quantity||null,currentProvider=recurringProvider(current),preferred=plan.preferred_access_variant||plan.access_variants.find(v=>!v.capacity?.soldOut)||plan.access_variants[0];
+    const current=await planChange.currentRecurring(customerId,plan).catch(soft('platform/customer-dashboard planChange.currentRecurring', ()=>{recurringUnknown=true;return null;})),samePlan=Boolean(current&&String(current.plan_id)===String(plan.id)),kind=plan.access_variant_kind||accessVariants.variantKind(plan),extension=await extensionState(customerId,plan,kind,enabled),currentQuantity=samePlan?planChange.subscriptionAccessQuantity(current,kind):null,heldQuantity=currentQuantity||extension?.quantity||null,currentProvider=recurringProvider(current),preferred=plan.preferred_access_variant||plan.access_variants.find(v=>!v.capacity?.soldOut)||plan.access_variants[0];
     const variants=plan.access_variants.map(variant=>{const quantity=variantCapacity.variantQuantity(plan,variant),replacementFits=Boolean(samePlan&&currentQuantity&&quantity<=currentQuantity),soldOut=Boolean(variant.capacity?.soldOut&&!replacementFits);return{quantity,kind:variant.variant_kind||kind,priceMinor:Number(variant.price_minor||0),currency:variant.currency||plan.currency,priceLabel:priceLabel(variant.price_minor,variant.currency||plan.currency),soldOut,scarcity:soldOut?(variant.capacity?.label||'Currently full'):(replacementFits&&variant.capacity?.soldOut?'Available as a reduction':variant.capacity?.label||'Available'),paymentOptions:variantPaymentOptions(variant,enabled)};});
     const preferredQuantity=heldQuantity&&variants.some(v=>v.quantity===heldQuantity)?heldQuantity:variantCapacity.variantQuantity(plan,preferred);
     // A holder may also buy the plan again, separately, but never beside a renewing agreement.
@@ -159,9 +160,9 @@ function createCustomerDashboardRouter(){
     if(!media)return res.json({media:false,requiresSelection:false,locations:[]});
     const locations=await customerServerChoice.choicesForPlan(plan);
     let selectedLocation=null;
-    const current=await planChange.currentRecurring(req.session.customerId,plan).catch(()=>null);
+    const current=await planChange.currentRecurring(req.session.customerId,plan).catch(soft('platform/customer-dashboard planChange.currentRecurring', ()=>null));
     if(current?.media_server_id){
-      const assigned=await customerServerChoice.reusableAssignedServerForPlan(current,plan,null).catch(()=>null);
+      const assigned=await customerServerChoice.reusableAssignedServerForPlan(current,plan,null).catch(soft('platform/customer-dashboard customerServerChoice.reusableAssignedServerForPlan', ()=>null));
       if(assigned){
         selectedLocation=assigned.selected_location||customerServerChoice.locationLabel(assigned.location);
         if(!locations.some(location=>String(location.value)===String(selectedLocation))){
@@ -188,7 +189,7 @@ function createCustomerDashboardRouter(){
       const freePlan=freeAccess.entitlement;
       if(freePlan){
         if(freeAccess.state===customerAccessState.ACCESS_STATES.ACTIVE_BLOCKED){
-          const inactivityRemoval=await recentFreeInactivityRemoval(customerId).catch(()=>null);
+          const inactivityRemoval=await recentFreeInactivityRemoval(customerId).catch(soft('platform/customer-dashboard recentFreeInactivityRemoval', ()=>null));
           if(inactivityRemoval){
             const message='Your previous Free Server access was removed because of inactivity. You do not have an active Free Server plan and there is nothing reserved to restore. Choose an available plan below if you want access again.';
             return res.redirect('/account?message='+encodeURIComponent(message)+'#plans');
@@ -214,10 +215,10 @@ function createCustomerDashboardRouter(){
         planPricing.platformDefaultCurrency(),
         requestUserSync.requestAccessForCustomer(customerId),
         requestUserSync.configuration(),
-        provisioning.control.getCustomerState(customerId).catch(()=>null),
-        planChange.currentRecurring(customerId).catch(()=>null),
-        planChange.pendingForCustomer(customerId).catch(()=>null),
-        notificationSettings.status().catch(()=>({})),
+        provisioning.control.getCustomerState(customerId).catch(soft('platform/customer-dashboard provisioning.control.getCustomerState', ()=>null)),
+        planChange.currentRecurring(customerId).catch(soft('platform/customer-dashboard planChange.currentRecurring', ()=>null)),
+        planChange.pendingForCustomer(customerId).catch(soft('platform/customer-dashboard planChange.pendingForCustomer', ()=>null)),
+        notificationSettings.status().catch(soft('platform/customer-dashboard notificationSettings.status', ()=>({}))),
         queuedPurchases.listForCustomer(customerId),
         freePlaceState(customerId)
       ]);
@@ -237,9 +238,9 @@ function createCustomerDashboardRouter(){
       const accessRows=canonicalAccessRows(portal,{currentPlan:effectiveCurrentPlan,freePlan:effectiveFreePlan,stremioPlan,embyPlan,excludeSubscriptionIds:incompleteFreeSubscriptionId?[incompleteFreeSubscriptionId]:[]}),allPlans=await catalogPlans(),includedPlanIds=Array.from(livePlanIds(accessRows)),plans=accessRows.length||openPlanChange||queuedPaidPurchases.length?homeCataloguePlans(allPlans,includedPlanIds):readySalePlans(allPlans,includedPlanIds);
       const navOptions=customerNav.optionsFromPortal(portal);
       await providerSettings.ensureLoaded();
-      const paymentFlags={stripeEnabled:stripe.enabled(),paypalEnabled:paypal.enabled()},openCheckout=await checkoutIntents.getOpenForOwner('customer',customerId).catch(()=>null);
+      const paymentFlags={stripeEnabled:stripe.enabled(),paypalEnabled:paypal.enabled()},openCheckout=await checkoutIntents.getOpenForOwner('customer',customerId).catch(soft('platform/customer-dashboard checkoutIntents.getOpenForOwner', ()=>null));
       if(!accessRows.length&&!openPlanChange&&!queuedPaidPurchases.length){
-        const inactivityRemoval=await recentFreeInactivityRemoval(customerId).catch(()=>null);
+        const inactivityRemoval=await recentFreeInactivityRemoval(customerId).catch(soft('platform/customer-dashboard recentFreeInactivityRemoval', ()=>null));
         const noPlanMessage=inactivityRemoval
           ?'Your Free Server access was removed because of inactivity. You now have no active Free Server plan. There is nothing reserved to restore; choose an available plan below if you want access again.'
           :incompleteFreePlan
@@ -251,7 +252,7 @@ function createCustomerDashboardRouter(){
       return res.render('customer/dashboard',{portal,plans,queuedPaidPurchases,currentAccessRows:accessRows,currentPlan:jellyfinPlan,freePlan:effectiveFreePlan,stremioPlan,embyPlan,renewalSubscription,openPlanChange,openCheckout,...paymentFlags,currency,navOptions,overseerrUrl:runtimeSettings.overseerrUrl(),requestAccess,requestSyncConfigured:requestConfig.configured,libraryProfiles,provisioningState,csrfToken:csrf.token(req),siteName:runtimeSettings.siteName(),message,error:req.query.error||returnStatus.error||null,welcome:req.query.welcome==='1',hasJellyfin,hasStremio,hasEmby,jellyfinAccounts,embyAccounts,stremioHousehold,stremioInstallUrl:links.installUrl,stremioManifestUrl:links.manifestUrl,freePlace,discordInviteUrl:deliverySettings.discordInviteUrl||'',stremioMetadataAddonUrl:deliverySettings.stremioMetadataAddonUrl||''});
     }catch(error){return next(error);}
   });
-  r.post('/account/provisioning/retry',requireCustomer,async(req,res)=>{if(!csrf.verify(req))return res.redirect('/account?error='+encodeURIComponent('Invalid or expired security token'));try{const customerId=req.session.customerId,restored=await cleanupReturn.restoreReturningCustomer(customerId,{reconcile:provisioning.reconcileCustomer});if(restored.restored)return res.redirect('/account?welcome=1&message='+encodeURIComponent('Your Jellyfin access has been restored.'));const outcome=await provisioning.reconcileCustomer(customerId);if(outcome?.active&&(outcome?.account?.id||outcome?.emby?.account?.id||outcome?.stremio?.status==='active'))return res.redirect('/account?welcome=1&message='+encodeURIComponent('Your streaming access has been refreshed.'));const state=await provisioning.control.getCustomerState(customerId).catch(()=>null),safe=customerProvisioningMessage(state)||'Your streaming access has not completed yet. We will keep retrying automatically.';return res.redirect('/account?welcome=1&error='+encodeURIComponent(safe));}catch(error){const safe=customerProvisioningMessage({status:'failed',last_error:error?.message||error})||'Your streaming access has not completed yet. We will keep retrying automatically.';return res.redirect('/account?welcome=1&error='+encodeURIComponent(safe));}});
+  r.post('/account/provisioning/retry',requireCustomer,async(req,res)=>{if(!csrf.verify(req))return res.redirect('/account?error='+encodeURIComponent('Invalid or expired security token'));try{const customerId=req.session.customerId,restored=await cleanupReturn.restoreReturningCustomer(customerId,{reconcile:provisioning.reconcileCustomer});if(restored.restored)return res.redirect('/account?welcome=1&message='+encodeURIComponent('Your Jellyfin access has been restored.'));const outcome=await provisioning.reconcileCustomer(customerId);if(outcome?.active&&(outcome?.account?.id||outcome?.emby?.account?.id||outcome?.stremio?.status==='active'))return res.redirect('/account?welcome=1&message='+encodeURIComponent('Your streaming access has been refreshed.'));const state=await provisioning.control.getCustomerState(customerId).catch(soft('platform/customer-dashboard provisioning.control.getCustomerState', ()=>null)),safe=customerProvisioningMessage(state)||'Your streaming access has not completed yet. We will keep retrying automatically.';return res.redirect('/account?welcome=1&error='+encodeURIComponent(safe));}catch(error){const safe=customerProvisioningMessage({status:'failed',last_error:error?.message||error})||'Your streaming access has not completed yet. We will keep retrying automatically.';return res.redirect('/account?welcome=1&error='+encodeURIComponent(safe));}});
   return r;
 }
 module.exports={createCustomerDashboardRouter,deliveryType,catalogPlans,sellablePlans,homeCataloguePlans,readySalePlans,customerVariantState,recurringProvider,canonicalAccessRows,plansFromAccessSnapshot,canonicalizePortalSubscriptions,onboardingMessage,customerProvisioningMessage,stremioDeepLink,stremioLinks,stremioHouseholdForCustomer,libraryProfilesForPortal,discountPreview,recentFreeInactivityRemoval,returningAccessPage};

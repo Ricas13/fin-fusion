@@ -1,5 +1,8 @@
 'use strict';
 
+// The dates below are written for a site set to UTC.
+process.env.TZ = 'UTC';
+
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -106,6 +109,10 @@ const expiryNotice = notificationTemplates.renderNotification({
     payload: { planName: 'Premium', expiresOn: '2026-09-01T00:00:00Z', autoRenewal: false, accountUrl: 'https://captainfin.example.test/account' }
 });
 assert(expiryNotice.telegram.includes('Premium expires 1 Sept 2026'), 'expiry chat must contain plan and date');
+process.env.TZ = 'America/New_York';
+assert.strictEqual(notificationTemplates.formatDate('2026-09-01T00:00:00Z'), '31 Aug 2026', 'a moment must be dated in the site timezone');
+assert.strictEqual(notificationTemplates.formatDate('2026-09-01'), '1 Sept 2026', 'a calendar date is the same day in every timezone');
+process.env.TZ = 'UTC';
 assert(expiryNotice.telegram.includes('Auto-renew is off.'), 'expiry chat must state the renewal state');
 assert(expiryNotice.email.facts.some(row => row.label === 'Next step'), 'expiry email must contain a next-step fact');
 

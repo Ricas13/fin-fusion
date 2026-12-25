@@ -7,6 +7,7 @@
 // only reads auth_events and audit_log, both through their (user_id, created_at) / (entity_type, entity_id, created_at) indexes
 // (no JSON-metadata scans, so the page stays fast on a large audit log). Nothing here writes anything.
 
+const { soft } = require('./soft-failure');
 const { query } = require('../db');
 const moneyFormat = require('./money-format');
 const { esc } = require('./html-primitives');
@@ -201,10 +202,10 @@ function build({ auth = [], audit = [], payments = [], incidents = [], runs = []
 }
 
 async function load(customerId) {
-    const owner = await query('SELECT user_id FROM customers WHERE id=$1', [customerId]).then(r => r.rows[0]?.user_id || null).catch(() => null);
+    const owner = await query('SELECT user_id FROM customers WHERE id=$1', [customerId]).then(r => r.rows[0]?.user_id || null).catch(soft('platform/customer-360-timeline customers', () => null));
     const [auth, audit] = await Promise.all([
         owner
-            ? query(`SELECT event_type,success,created_at FROM auth_events WHERE user_id=$1 ORDER BY created_at DESC LIMIT 80`, [owner]).then(r => r.rows).catch(() => [])
+            ? query(`SELECT event_type,success,created_at FROM auth_events WHERE user_id=$1 ORDER BY created_at DESC LIMIT 80`, [owner]).then(r => r.rows).catch(soft('platform/customer-360-timeline auth_events', () => []))
             : Promise.resolve([]),
         // Two index-backed lookups, merged: events about the customer, and events about one of the customer's subscriptions (manual
         // plan grants and outside refunds are recorded against the subscription).
@@ -222,7 +223,7 @@ async function load(customerId) {
             ) merged
             ORDER BY created_at DESC, id DESC
             LIMIT 150
-        `, [customerId]).then(r => r.rows).catch(() => [])
+        `, [customerId]).then(r => r.rows).catch(soft('platform/customer-360-timeline subscriptions', () => []))
     ]);
     // The audit window is the newest rows only. If a refund looks unfinished, ask for ITS completed/failed row directly (a bounded,
     // entity-scoped lookup), so a terminal row that fell outside the window can never cause a false "not finished".
@@ -236,7 +237,7 @@ async function load(customerId) {
               AND a.action IN ('billing.refund.recorded_externally_completed','billing.refund.recorded_externally_failed')
               AND a.metadata->>'submissionId' = ANY($2::text[])
             LIMIT 50
-        `, [candidates.map(c => c.entityId), candidates.map(c => c.submissionId)]).then(r => r.rows).catch(() => []);
+        `, [candidates.map(c => c.entityId), candidates.map(c => c.submissionId)]).then(r => r.rows).catch(soft('platform/customer-360-timeline audit_log', () => []));
         const have = new Set(audit.map(row => String(row.id)));
         for (const row of found) if (!have.has(String(row.id))) audit.push(row);
     }

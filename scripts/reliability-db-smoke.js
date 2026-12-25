@@ -1,0 +1,204 @@
+'use strict';
+
+// Real database: the operator page never looks clear when it could not look, media servers are asked together, watch history is
+// kept, old backups are cleared in both folders, and what the server's watchdog reports reaches the owner.
+require('dotenv').config();
+process.env.DATA_ENCRYPTION_KEY ||= '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+process.env.JELLYFIN_ENCRYPTION_KEY ||= '1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+process.env.SESSION_SECRET ||= 'reliability-db-smoke-0123456789';
+process.env.NODE_ENV ||= 'test';
+
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const db = require('../src/db');
+const { query } = db;
+const { runDbSmoke, unique } = require('./test-fixture');
+
+async function attentionPage() {
+    // attention.js keeps its own reference to query, so load it against a database that fails one of its checks.
+    const real = db.query;
+    const file = require.resolve('../src/platform/attention');
+    delete require.cache[file];
+    db.query = (sql, args) => /backup_worker_state|backup_runs/.test(sql) ? Promise.reject(new Error('backup table unreadable')) : real(sql, args);
+    try {
+        const attention = require('../src/platform/attention');
+        const items = await attention.sourceItems();
+        const finding = items.find(row => row.key === `check:backups:${new Date().toISOString().slice(0, 10)}`);
+        assert(finding, 'a check that fails must itself need attention');
+        assert.strictEqual(finding.title, 'Backups could not be checked');
+        assert(finding.detail.includes('backup table unreadable'));
+        assert.strictEqual(items.filter(row => row.key.startsWith('check:')).length, 1, 'the checks that worked must not be reported');
+        assert((await attention.openSummary()).count >= 1, 'the dashboard count must not say all clear');
+        db.query = real;
+    } finally { db.query = real; delete require.cache[file]; }
+}
+
+async function mediaServers() {
+    const { mapServers, SERVERS_AT_ONCE } = require('../src/jellyfin/server-concurrency');
+    let running = 0, most = 0;
+    const order = await mapServers(Array.from({ length: 8 }, (_, i) => i), async i => {
+        most = Math.max(most, ++running);
+        await new Promise(resolve => setTimeout(resolve, 10 - i));
+        running--;
+        return i;
+    });
+    assert.deepStrictEqual(order, [0, 1, 2, 3, 4, 5, 6, 7], 'results keep the order of the servers');
+    assert.strictEqual(most, SERVERS_AT_ONCE);
+    assert.deepStrictEqual(await mapServers([], () => assert.fail()), []);
+
+    // Two working servers and one that fails. The first to be asked only answers once the others have been asked too.
+    const registry = require('../src/jellyfin/registry');
+    const activity = require('../src/jellyfin/activity');
+    const real = registry.request;
+    const servers = [], customer = (await query(`INSERT INTO customers(display_name) VALUES($1) RETURNING id`, [unique('reliability')])).rows[0].id;
+    try {
+        for (let i = 0; i < 3; i++) {
+            const id = (await query(`INSERT INTO jellyfin_servers(name,slug,server_class,base_url,public_url,api_key_encrypted,enabled) VALUES($1,$1,'premium',$2,$2,$3,TRUE) RETURNING id`, [unique('server'), `https://${unique('s')}.example.invalid`, 'x'])).rows[0].id;
+            servers.push(id);
+            await query(`INSERT INTO jellyfin_accounts(customer_id,server_id,jellyfin_user_id,jellyfin_username) VALUES($1,$2,$3,$3)`, [customer, id, unique('user')]);
+        }
+        const asked = new Set();
+        let allAsked; const together = new Promise(resolve => { allAsked = resolve; });
+        registry.request = async serverId => {
+            asked.add(serverId);
+            if (servers.every(id => asked.has(id))) allAsked();
+            await Promise.race([together, new Promise((_, reject) => { setTimeout(() => reject(new Error('servers were asked one after another')), 3000).unref(); })]);
+            if (serverId === servers[1]) throw new Error('server is down');
+            return [];
+        };
+        const result = await activity.runActivityPolicyCycle();
+        assert.deepStrictEqual(result.serverFailures, [{ serverId: servers[1], error: 'server is down' }], 'only the server that failed is reported');
+    } finally {
+        registry.request = real;
+        await query('DELETE FROM jellyfin_accounts WHERE server_id=ANY($1::uuid[])', [servers]);
+        await query('DELETE FROM jellyfin_servers WHERE id=ANY($1::uuid[])', [servers]);
+        await query('DELETE FROM customers WHERE id=$1', [customer]);
+    }
+}
+
+async function watchHistory() {
+    const retention = require('../src/automation/data-retention');
+    const migration = fs.readFileSync(path.join(__dirname, '..', 'db/migrations/20261225123000_keep_watch_history.sql'), 'utf8');
+    const read = async () => (await query(`SELECT setting_value FROM platform_settings WHERE setting_key='data_retention_v1'`)).rows[0]?.setting_value;
+    const save = value => query(`INSERT INTO platform_settings(setting_key,setting_value) VALUES('data_retention_v1',$1) ON CONFLICT(setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value`, [value]);
+    const original = await read();
+    assert.strictEqual((await retention.policy()).classes.playbackHistoryDays, 3650, 'an updated site keeps ten years of watch history');
+    try {
+        await save({ enabled: true, classes: { playbackHistoryDays: 180, auditLogDays: 730 } });
+        await query(migration);
+        assert.deepStrictEqual((await read()).classes, { playbackHistoryDays: 3650, auditLogDays: 730 }, 'only the old default is changed');
+        await save({ ...await read(), classes: { playbackHistoryDays: 180 } });
+        await query(migration);
+        assert.strictEqual((await read()).classes.playbackHistoryDays, 180, 'a period chosen afterwards is left alone');
+        await save({ enabled: true, classes: { playbackHistoryDays: 90 } });
+        await query(migration);
+        assert.strictEqual((await read()).classes.playbackHistoryDays, 90, 'a period chosen earlier is left alone');
+    } finally {
+        if (original) await save(original);
+        else await query(`DELETE FROM platform_settings WHERE setting_key='data_retention_v1'`);
+    }
+}
+
+async function oldBackups() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'captainfin-retention-'));
+    const previous = process.env.BACKUP_DIR;
+    process.env.BACKUP_DIR = dir;
+    try {
+        const { applyRetention } = require('./backup-worker');
+        fs.mkdirSync(path.join(dir, 'predeploy'));
+        const add = (folder, name, days) => {
+            const file = path.join(dir, folder, name);
+            fs.writeFileSync(file, 'x');
+            const when = new Date(Date.now() - days * 86400000);
+            fs.utimesSync(file, when, when);
+        };
+        for (const folder of ['', 'predeploy']) for (const days of [1, 40, 50, 60]) add(folder, `captainfin-${folder || 'daily'}-${days}.pgdump.enc`, days);
+        add('predeploy', 'my-own-copy.pgdump.enc', 400);
+        assert.deepStrictEqual(await applyRetention({ retentionDays: 30, minimumCopies: 2 }), { deleted: 4 });
+        assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['captainfin-daily-1.pgdump.enc', 'captainfin-daily-40.pgdump.enc', 'predeploy']);
+        assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'predeploy')).sort(), ['captainfin-predeploy-1.pgdump.enc', 'captainfin-predeploy-40.pgdump.enc', 'my-own-copy.pgdump.enc'], 'each folder keeps its newest copies, and files this app did not write are left alone');
+    } finally {
+        if (previous === undefined) delete process.env.BACKUP_DIR; else process.env.BACKUP_DIR = previous;
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+async function watchdogMessage() {
+    const { report } = require('./watchdog-alert');
+    const dispatcher = require('../src/integrations/notification-dispatch');
+    const preference = await dispatcher.preference('operations.watchdog');
+    assert.strictEqual(preference.event_scope, 'admin', 'only the owner is told, never customers');
+    assert(preference.email_enabled && preference.telegram_enabled && preference.discord_enabled);
+    assert(require('../src/integrations/notification-admin-policy').defaultEnabled('operations.watchdog'), 'on unless switched off');
+    const sent = [];
+    const dispatch = async message => { sent.push(message); return { errors: [] }; };
+    assert.strictEqual(await report('\n \n', { dispatch }), null);
+    await report('2026-12-25T10:00 UTC: The website is down.\n2026-12-25T10:05 UTC: The website is working normally again.\n', { dispatch });
+    assert.strictEqual(sent.length, 1, 'one message for everything that was waiting');
+    assert.strictEqual(sent[0].eventType, 'operations.watchdog');
+    assert.strictEqual(sent[0].subject, 'The website is down. The website is working normally again.');
+    assert(sent[0].text.includes('10:00 UTC') && sent[0].text.includes('10:05 UTC'));
+    await assert.rejects(report('x', { dispatch: async () => ({ errors: ['email: refused'] }) }), /refused/, 'a message that was not queued must be kept for another try');
+}
+
+function hiddenErrors() {
+    const { soft, report } = require('../src/platform/soft-failure');
+    const warn = console.warn, lines = [];
+    console.warn = line => lines.push(line);
+    try {
+        assert.deepStrictEqual(soft('the test list', () => [])(new Error('no such table')), []);
+        assert.strictEqual(soft('the test note')(new Error('refused')), undefined);
+        report('the test list', new Error('again'));
+        assert.deepStrictEqual(lines, ['the test list failed, carrying on: no such table', 'the test note failed, carrying on: refused'], 'each reason is logged, repeats are not');
+        report('the test list', new Error('still'), Date.now() + 61000);
+        assert.strictEqual(lines[2], 'the test list failed, carrying on: still (and 1 more since)');
+        report('the test key', new Error('GET https://x.invalid/a?api_key=abc123&b=1 failed'));
+        assert.strictEqual(lines[3], 'the test key failed, carrying on: GET https://x.invalid/a?api_key=…&b=1 failed', 'keys never reach the log');
+    } finally { console.warn = warn; }
+}
+
+async function safetySuggestions() {
+    const suggestions = require('../src/platform/setup-suggestions');
+    const attention = require('../src/platform/attention');
+    const runtimeSettings = require('../src/platform/runtime-settings');
+    process.env.REQUIRE_ADMIN_2FA = 'false';
+    const keys = async env => (await suggestions.list(env)).map(row => row.key).sort();
+    const settingsBefore = (await query(`SELECT setting_value FROM platform_settings WHERE setting_key='platform'`)).rows[0]?.setting_value;
+    const customer = (await query(`INSERT INTO customers(display_name) VALUES($1) RETURNING id`, [unique('suggest')])).rows[0].id;
+    const admin = (await query(`INSERT INTO app_users(username,password_hash,role,active) VALUES($1,'x','admin',TRUE) RETURNING id`, [unique('admin')])).rows[0].id;
+    try {
+        assert.deepStrictEqual(await keys({}), ['admin-two-step', 'offsite-backups']);
+        assert.deepStrictEqual(await keys({ BACKUP_OFFSITE_ENABLED: 'true' }), ['admin-two-step']);
+        await query(`INSERT INTO stream_policy_events(customer_id,mode,decision,reason) VALUES($1,'observe','would_stop','test')`, [customer]);
+        assert((await keys({})).includes('stream-limits'), 'limits are mentioned once customers have really gone over them');
+        await query(`UPDATE app_users SET totp_enabled=TRUE WHERE role='admin'`);
+        assert(!(await keys({})).includes('admin-two-step'), 'nothing to suggest once every admin uses two-step sign-in');
+        await query(`UPDATE app_users SET totp_enabled=FALSE WHERE id=$1`, [admin]);
+        const shown = (await attention.list()).filter(row => row.key.startsWith('suggestion:'));
+        assert(shown.length >= 2 && shown.every(row => row.severity === 'info' && row.href.startsWith('/admin/')));
+        await attention.setState('suggestion:admin-two-step', { status: 'acknowledged' });
+        assert(!(await attention.list()).some(row => row.key === 'suggestion:admin-two-step'), 'acknowledging a suggestion settles it');
+        await query(`INSERT INTO platform_settings(setting_key,setting_value) VALUES('platform','{"requireAdminTwoFactor":true}') ON CONFLICT(setting_key) DO UPDATE SET setting_value=platform_settings.setting_value||EXCLUDED.setting_value`);
+        await runtimeSettings.reload();
+        assert(!(await keys({})).includes('admin-two-step'), 'nothing to suggest once it is compulsory');
+    } finally {
+        if (settingsBefore) await query(`UPDATE platform_settings SET setting_value=$1 WHERE setting_key='platform'`, [settingsBefore]);
+        else await query(`DELETE FROM platform_settings WHERE setting_key='platform'`);
+        await runtimeSettings.reload();
+        await query('DELETE FROM stream_policy_events WHERE customer_id=$1', [customer]);
+        await query('DELETE FROM customers WHERE id=$1', [customer]);
+        await query('DELETE FROM app_users WHERE id=$1', [admin]);
+    }
+}
+
+runDbSmoke('reliability DB smoke', async () => {
+    hiddenErrors();
+    await attentionPage();
+    await mediaServers();
+    await watchHistory();
+    await oldBackups();
+    await watchdogMessage();
+    await safetySuggestions();
+});

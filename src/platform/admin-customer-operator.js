@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express=require('express');
 const {rateLimit}=require('express-rate-limit');
 const {query}=require('../db');
@@ -50,9 +51,9 @@ async function metricsFor(ids){
       WHERE c.id=ANY($1::uuid[])
       GROUP BY c.id
     `,[ids]),
-    financialState.transactionsForCustomers(ids).then(rows=>({rows})).catch(()=>({rows:[]})),
+    financialState.transactionsForCustomers(ids).then(rows=>({rows})).catch(soft('platform/admin-customer-operator active_playback_sessions', ()=>({rows:[]}))),
     query(`SELECT customer_id,TRUE AS permanent FROM customer_entitlement_overrides WHERE customer_id=ANY($1::uuid[]) AND permanent_access=TRUE AND revoked_at IS NULL`,[ids]),
-    query(`SELECT DISTINCT ON(customer_id) customer_id,mode,server_id,reason FROM customer_jellyfin_admin_control WHERE customer_id=ANY($1::uuid[]) ORDER BY customer_id,updated_at DESC`,[ids]).catch(()=>({rows:[]}))
+    query(`SELECT DISTINCT ON(customer_id) customer_id,mode,server_id,reason FROM customer_jellyfin_admin_control WHERE customer_id=ANY($1::uuid[]) ORDER BY customer_id,updated_at DESC`,[ids]).catch(soft('platform/admin-customer-operator customer_jellyfin_admin_control', ()=>({rows:[]})))
   ]);
   const out=new Map(ids.map(id=>[String(id),{activeStreams:0,watchSeconds30d:0,lastPlaybackAt:null,permanent:false,adminMode:null,payment:{totals:{},lastPayment:null}}]));
   for(const row of usage.rows){const item=out.get(String(row.id));if(!item)continue;item.activeStreams=Number(row.active_streams||0);item.watchSeconds30d=Number(row.watch_seconds_30d||0);item.lastPlaybackAt=row.last_playback_at||null;}
@@ -71,8 +72,8 @@ async function context(customerId,req){
   const [customer,accounts,permanent,control,rawServers]=await Promise.all([
     query(`SELECT c.id,COALESCE(NULLIF(c.display_name,''),u.username,c.email,'Customer') AS name,c.email,u.username AS portal_username FROM customers c LEFT JOIN app_users u ON u.id=c.user_id WHERE c.id=$1`,[customerId]),
     query(`SELECT ja.id,ja.server_id,ja.jellyfin_username,ja.disabled,ja.is_primary,js.name AS server_name,js.server_class FROM jellyfin_accounts ja JOIN jellyfin_servers js ON js.id=ja.server_id WHERE ja.customer_id=$1 AND ja.account_purpose='jellyfin' ORDER BY ja.is_primary DESC,ja.disabled ASC,ja.updated_at DESC`,[customerId]),
-    permanentAccess.status(customerId).catch(()=>null),
-    entitlement?adminControl.state(customerId,entitlement.subscription_id).catch(()=>null):Promise.resolve(null),
+    permanentAccess.status(customerId).catch(soft('platform/admin-customer-operator permanentAccess.status', ()=>null)),
+    entitlement?adminControl.state(customerId,entitlement.subscription_id).catch(soft('platform/admin-customer-operator entitlement?adminControl.state', ()=>null)):Promise.resolve(null),
     query(`
       SELECT js.id,js.name,js.server_class,js.enabled,js.health_status,js.allow_new_users,js.max_users,js.priority
       FROM jellyfin_servers js

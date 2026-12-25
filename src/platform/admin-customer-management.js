@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express=require('express');
 const crypto=require('crypto');
 const bcrypt=require('bcryptjs');
@@ -31,14 +32,14 @@ function boolPill(value,on='Yes',off='No'){return `<span class="pill ${value?'go
 
 async function activationState(req,detail){
   if(!detail.customer.app_user_id)return null;
-  const row=await activation.activeForUser(detail.customer.app_user_id,'customer_activation').catch(()=>null);
+  const row=await activation.activeForUser(detail.customer.app_user_id,'customer_activation').catch(soft('platform/admin-customer-management activation.activeForUser', ()=>null));
   if(!row)return null;
   try{return{...row,url:await operations.absoluteUrl(req,`/activate/${encodeURIComponent(row.raw)}`)};}catch(error){return{...row,url:null,urlError:error.message};}
 }
 async function stremioState(req,detail){
   const type=serviceType(detail);
   if(!['stremio','bundle'].includes(type))return null;
-  const row=await stremio.current(detail.customer.id),recovered=row?.subscription_id?await installRecovery.current(detail.customer.id,{subscriptionId:row.subscription_id}).catch(()=>null):null;
+  const row=await stremio.current(detail.customer.id),recovered=row?.subscription_id?await installRecovery.current(detail.customer.id,{subscriptionId:row.subscription_id}).catch(soft('platform/admin-customer-management installRecovery.current', ()=>null)):null;
   let manifestUrl=null,deepLink=null;
   if(recovered?.credential){
     try{manifestUrl=await operations.absoluteUrl(req,`/stremio/${encodeURIComponent(recovered.credential)}/manifest.json`);deepLink=stremioDeepLink(manifestUrl);}catch(_){manifestUrl=null;deepLink=null;}

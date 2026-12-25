@@ -1,5 +1,7 @@
 'use strict';
 
+const { report } = require('../platform/soft-failure');
+const { mapServers } = require('./server-concurrency');
 const { query } = require('../db');
 const registry = require('./registry');
 const adminPlaybackTelemetry = require('./admin-playback-telemetry');
@@ -231,25 +233,10 @@ async function pollServer(serverId, managedUserIds, { refreshUsers = true } = {}
     return metrics;
 }
 
-async function mapLimit(items, limit, worker) {
-    if (!items.length) return [];
-    const output = new Array(items.length);
-    let cursor = 0;
-    async function run() {
-        for (;;) {
-            const index = cursor++;
-            if (index >= items.length) return;
-            output[index] = await worker(items[index], index);
-        }
-    }
-    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
-    return output;
-}
-
 async function refreshAll(options = {}) {
     const rows = await inventory();
     const refreshUsers = options.refreshUsers !== false;
-    const results = await mapLimit(rows, 3, async row => {
+    const results = await mapServers(rows, async row => {
         try {
             // Keep Jellyfin network polling concurrent, but defer the metric-row
             // writes until every observation has completed. The concurrency sample
@@ -259,7 +246,7 @@ async function refreshAll(options = {}) {
             const metrics = await collectServerMetrics(row.serverId, row.managedUserIds, { refreshUsers });
             return { serverId: row.serverId, ok: true, ...metrics };
         } catch (error) {
-            try { await persistFailure(row.serverId, error); } catch (_) {}
+            try { await persistFailure(row.serverId, error); } catch (failure) { report('jellyfin/fleet-metrics recording a failed server check', failure); }
             return { serverId: row.serverId, ok: false, error: String(error?.message || error) };
         }
     });
@@ -277,7 +264,7 @@ async function refreshAll(options = {}) {
         try {
             await persistSuccess(result.serverId, result);
         } catch (error) {
-            try { await persistFailure(result.serverId, error); } catch (_) {}
+            try { await persistFailure(result.serverId, error); } catch (failure) { report('jellyfin/fleet-metrics recording a failed server check', failure); }
             result.ok = false;
             result.error = String(error?.message || error);
         }

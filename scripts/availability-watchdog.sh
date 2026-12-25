@@ -14,6 +14,7 @@ CURL_TIMEOUT="${WATCHDOG_CURL_TIMEOUT_SECONDS:-4}"
 RESTART_COOLDOWN="${WATCHDOG_RESTART_COOLDOWN_SECONDS:-300}"
 POST_RESTART_WAIT="${WATCHDOG_POST_RESTART_WAIT_SECONDS:-12}"
 DEPLOY_LOCK="$ROOT/.deploy-production.lock"
+BACKUP_RESUME_AFTER="${WATCHDOG_BACKUP_RESUME_SECONDS:-1800}"
 
 mkdir -p "$STATE_DIR" "$LOG_DIR"
 chmod 700 "$STATE_DIR" 2>/dev/null || true
@@ -34,11 +35,56 @@ POST_RESTART_WAIT="$(number_or_default "$POST_RESTART_WAIT" 12)"
 (( FAILURE_THRESHOLD >= 1 )) || FAILURE_THRESHOLD=1
 (( CURL_TIMEOUT >= 1 )) || CURL_TIMEOUT=1
 (( RESTART_COOLDOWN >= 30 )) || RESTART_COOLDOWN=30
+BACKUP_RESUME_AFTER="$(number_or_default "$BACKUP_RESUME_AFTER" 1800)"
 
 if command -v flock >/dev/null 2>&1; then
   exec 9>"$STATE_DIR/watchdog.lock"
   flock -n 9 || exit 0
 fi
+
+# Tell the owner, not only the log. Each problem is reported once per incident, and what cannot be delivered while the site or its
+# database is down is kept and sent as soon as it can be.
+PENDING_ALERTS="$STATE_DIR/pending-alerts"
+INCIDENT="$STATE_DIR/incident"
+
+alert_once() {
+  local key="$1" text="$2"
+  grep -Fxq "$key" "$INCIDENT" 2>/dev/null && return 0
+  printf '%s\n' "$key" >>"$INCIDENT"
+  printf '%s UTC: %s\n' "$(date -u +%Y-%m-%dT%H:%M)" "$text" >>"$PENDING_ALERTS"
+}
+
+incident_over() {
+  [[ -s "$INCIDENT" ]] || return 0
+  rm -f "$INCIDENT"
+  printf '%s UTC: %s\n' "$(date -u +%Y-%m-%dT%H:%M)" 'The website is working normally again.' >>"$PENDING_ALERTS"
+}
+
+send_alerts() {
+  [[ -s "$PENDING_ALERTS" ]] || return 0
+  if docker compose exec -T automation-worker node scripts/watchdog-alert.js <"$PENDING_ALERTS" >>"$LOG_FILE" 2>&1; then
+    rm -f "$PENDING_ALERTS"
+  else
+    log 'The owner could not be messaged yet; the alert is kept and will be sent on a later pass.'
+  fi
+}
+trap 'send_alerts || true' EXIT
+
+# Backups are only ever paused to let the website recover. Once it has stayed healthy for a while they are started again.
+resume_backups() {
+  local marker="$STATE_DIR/backup-stopped-epoch" stopped
+  [[ -f "$marker" ]] || return 0
+  if [[ "$(compose_service_state backup-worker)" == 'running' ]]; then rm -f "$marker"; return 0; fi
+  stopped="$(read_int "$marker")"
+  (( $(date +%s) - stopped >= BACKUP_RESUME_AFTER )) || return 0
+  if docker compose start backup-worker >>"$LOG_FILE" 2>&1; then
+    rm -f "$marker"
+    log 'Storefront has stayed healthy; backup-worker was started again.'
+    printf '%s UTC: %s\n' "$(date -u +%Y-%m-%dT%H:%M)" 'Backups were paused to let the website recover and are running again.' >>"$PENDING_ALERTS"
+  else
+    alert_once backup-resume-failed 'Backups were paused to let the website recover and could not be started again. Please check the backup worker.'
+  fi
+}
 
 deployment_active() {
   command -v flock >/dev/null 2>&1 || return 1
@@ -120,6 +166,7 @@ recover_app() {
       log 'Deployment became active while web recovery was running; refusing forced app recreation.'
       return 1
     fi
+    alert_once "restart-failed" "The website is down (${reason}) and could not be restarted normally."
     log 'docker compose restart app failed; forcing the current app service definition back up.'
     docker compose up -d --no-deps --force-recreate app >>"$LOG_FILE" 2>&1 || return 1
   fi
@@ -128,9 +175,12 @@ recover_app() {
     reset_counter "$STATE_DIR/live-failures"
     reset_counter "$STATE_DIR/ready-failures"
     log 'Customer web app recovered and is ready.'
+    alert_once "restarted" "The website stopped responding (${reason}) and was restarted."
+    incident_over
     return 0
   fi
   log 'Customer web app is still not ready after recovery attempt.'
+  alert_once "still-down" "The website is down (${reason}). It was restarted but is still not responding."
   return 1
 }
 
@@ -145,6 +195,7 @@ if [[ "$app_state" != 'running' ]]; then
     log 'Production deployment is active; leaving the intentionally stopped web container alone.'
     exit 0
   fi
+  alert_once app-stopped "The website container was not running (${app_state}). It is being started again."
   if cooldown_allows_restart; then
     mark_restart
     docker compose up -d --no-deps app >>"$LOG_FILE" 2>&1 || true
@@ -172,6 +223,8 @@ reset_counter "$STATE_DIR/live-failures"
 # recoverable incident worse.
 if http_ok "$BASE_URL/health/ready"; then
   reset_counter "$STATE_DIR/ready-failures"
+  incident_over
+  resume_backups
   exit 0
 fi
 
@@ -185,18 +238,23 @@ if [[ "$postgres_state" != 'running' ]]; then
     log 'Production deployment became active; refusing watchdog PostgreSQL/app recovery.'
     exit 0
   fi
+  alert_once database-stopped 'The database was not running. It is being started again.'
   log 'PostgreSQL container is not running; asking Compose to start the existing database container/volume.'
   docker compose up -d postgres >>"$LOG_FILE" 2>&1 || exit 0
   if wait_for_postgres; then
     log 'PostgreSQL recovered; recycling web app so its pool reconnects cleanly.'
     recover_app 'PostgreSQL recovered after being stopped' || true
   else
+    alert_once database-down 'The database was started but is not healthy. It needs you to look at it.'
     log 'PostgreSQL did not become healthy; preserving state for operator diagnosis.'
   fi
   exit 0
 fi
 
 if [[ "$postgres_health" != 'healthy' ]]; then
+  if (( ready_failures >= FAILURE_THRESHOLD )); then
+    alert_once database-unhealthy 'The website is down because the database is unhealthy. It is not restarted automatically, to protect your data. It needs you to look at it.'
+  fi
   log 'PostgreSQL is running but unhealthy; refusing automatic DB restart to avoid a destructive restart loop.'
   exit 0
 fi
@@ -212,10 +270,13 @@ if [[ "$backup_health" == 'unhealthy' ]]; then
   fi
   log 'Backup worker is unhealthy during a storefront readiness incident; stopping backup-worker as an availability circuit breaker.'
   docker compose stop backup-worker >>"$LOG_FILE" 2>&1 || true
+  write_int "$STATE_DIR/backup-stopped-epoch" "$(date +%s)"
+  alert_once backup-stopped "The website was not responding while backups were also failing. Backups were paused and start again after the website has been healthy for $((BACKUP_RESUME_AFTER / 60)) minutes."
   sleep 8
   if http_ok "$BASE_URL/health/ready"; then
     reset_counter "$STATE_DIR/ready-failures"
-    log 'Storefront recovered after isolating backup-worker. Backup remains stopped for operator review.'
+    log 'Storefront recovered after isolating backup-worker. Backups resume after a healthy period.'
+    incident_over
     exit 0
   fi
 fi

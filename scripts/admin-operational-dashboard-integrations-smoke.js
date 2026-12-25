@@ -32,7 +32,7 @@ const adminBilling=require('../src/platform/admin-billing');
 const liveStreams=require('../src/platform/admin-dashboard-live-streams');
 const cards=require('../src/platform/admin-integration-card');
 
-assert(dashboardDataSource.includes('attention.list().catch(() => [])'),'Legacy dashboardData compatibility must keep the canonical Needs Attention source instead of recreating operational queries');
+assert(dashboardDataSource.includes("attention.list().catch(error => [attention.failedCheck('page', error)])"),'Legacy dashboardData compatibility must keep the canonical Needs Attention source instead of recreating operational queries');
 assert(!dashboardDataSource.includes('attention.openSummary().catch'),'Dashboard must not query the same attention source once for summary and again for detail');
 assert(dashboardDataSource.includes('items: sources.slice(0, 5)'),'Dashboard must cap attention detail while preserving the total count');
 assert(dashboardSource.includes('dashboardAnalyticsDisclosure')&&dashboardSource.includes('${dashboardHero(ctx)}${controlCenter.renderControlCenter(control)}${renderLiveStreamsPanel(req)}${analytics}'),'Operational control-centre state and live streams must remain above progressively disclosed historical analytics');

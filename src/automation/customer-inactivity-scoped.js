@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const { query } = require('../db');
 const accessHolds = require('../entitlements/access-holds');
 const lifecyclePolicy = require('../entitlements/jellyfin-lifecycle-policy');
@@ -258,7 +259,7 @@ async function finalizeDetachedRemovalLocked(row, actorUserId = null) {
                 inactivityHoldReleased: Boolean(released)
             })
         ]
-    ).catch(() => {});
+    ).catch(soft('automation/customer-inactivity-scoped audit_log'));
 
     return { protected: 0, released, finalized: 1 };
 }
@@ -294,7 +295,7 @@ async function finalizeDetachedRemovals({ actorUserId = null, limit = MAX_ENFORC
                         error: String(error?.message || error).slice(0, 500)
                     })
                 ]
-            ).catch(() => {});
+            ).catch(soft('automation/customer-inactivity-scoped audit_log'));
         }
     }
 
@@ -382,7 +383,7 @@ async function logSkip(row, actorUserId, reason, server = null) {
                 serverTelemetry: server || null
             })
         ]
-    ).catch(() => {});
+    ).catch(soft('automation/customer-inactivity-scoped audit_log'));
 }
 
 async function verifyRemoved(accountId) {
@@ -497,7 +498,7 @@ async function removeEligibleAccount(row, actorUserId) {
                     error: String(error?.message || error).slice(0, 500)
                 })
             ]
-        ).catch(() => {});
+        ).catch(soft('automation/customer-inactivity-scoped audit_log'));
         throw error;
     }
 

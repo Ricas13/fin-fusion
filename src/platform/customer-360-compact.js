@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const crypto=require('crypto');
 const {query}=require('../db');
 const requestUsers=require('../integrations/request-user-sync');
@@ -46,20 +47,20 @@ async function onboardingLink(customerId,{queryFn=query,activeForUser=null,setti
   const activation=require('../auth/account-activation');
   const row=await (activeForUser||activation.activeForUser)(userId,'customer_activation');
   if(!row)return null;
-  const cfg=settings||await require('./operations-settings').get().catch(()=>null);
+  const cfg=settings||await require('./operations-settings').get().catch(soft('platform/customer-360-compact .get', ()=>null));
   const base=secureActivationBase(cfg?.publicBaseUrl,env);
   return{url:base?activation.activationUrl(base,row.raw):null,path:`/activate/${encodeURIComponent(row.raw)}`,expiresAt:row.expires_at};
 }
 
 async function supplementary(customerId){
   const [media,request,financial,discord,plans,timelineData,onboarding]=await Promise.all([
-    query(`SELECT ja.id,ja.jellyfin_username,ja.disabled,ja.is_primary,ja.password_setup_required,ja.password_reset_required,js.id server_id,js.name server_name,js.health_status,COALESCE(js.media_server_type,'jellyfin') media_server_type FROM jellyfin_accounts ja JOIN jellyfin_servers js ON js.id=ja.server_id WHERE ja.customer_id=$1 AND ja.account_purpose<>'stremio_internal' ORDER BY CASE COALESCE(js.media_server_type,'jellyfin') WHEN 'jellyfin' THEN 0 ELSE 1 END,ja.is_primary DESC,ja.created_at`,[customerId]).catch(()=>({rows:[]})),
-    requestUsers.requestAccessForCustomer(customerId).catch(()=>null),
-    financialState.customerSnapshot(customerId).catch(()=>({identities:[],transactions:[],incidents:[],unlinkedCount:0})),
-    query(`SELECT COALESCE(cp.discord_user_id,c.discord_user_id) discord_user_id,c.discord_username FROM customers c LEFT JOIN customer_communication_preferences cp ON cp.customer_id=c.id WHERE c.id=$1`,[customerId]).catch(()=>({rows:[]})),
-    query(`SELECT id,name,duration_days,price_minor,currency,billing_interval FROM plans WHERE active=TRUE AND archived_at IS NULL AND (effective_from IS NULL OR effective_from<=NOW()) AND (effective_until IS NULL OR effective_until>NOW()) AND audience IN('direct','both') AND COALESCE(is_addon,FALSE)=FALSE AND COALESCE(service_type,'jellyfin') IN ('jellyfin','stremio') ORDER BY sort_order,price_minor,name`).catch(()=>({rows:[]})),
-    timeline.load(customerId).catch(()=>({auth:[],audit:[]})),
-    onboardingLink(customerId).catch(()=>null)
+    query(`SELECT ja.id,ja.jellyfin_username,ja.disabled,ja.is_primary,ja.password_setup_required,ja.password_reset_required,js.id server_id,js.name server_name,js.health_status,COALESCE(js.media_server_type,'jellyfin') media_server_type FROM jellyfin_accounts ja JOIN jellyfin_servers js ON js.id=ja.server_id WHERE ja.customer_id=$1 AND ja.account_purpose<>'stremio_internal' ORDER BY CASE COALESCE(js.media_server_type,'jellyfin') WHEN 'jellyfin' THEN 0 ELSE 1 END,ja.is_primary DESC,ja.created_at`,[customerId]).catch(soft('platform/customer-360-compact jellyfin_accounts', ()=>({rows:[]}))),
+    requestUsers.requestAccessForCustomer(customerId).catch(soft('platform/customer-360-compact requestUsers.requestAccessForCustomer', ()=>null)),
+    financialState.customerSnapshot(customerId).catch(soft('platform/customer-360-compact financialState.customerSnapshot', ()=>({identities:[],transactions:[],incidents:[],unlinkedCount:0}))),
+    query(`SELECT COALESCE(cp.discord_user_id,c.discord_user_id) discord_user_id,c.discord_username FROM customers c LEFT JOIN customer_communication_preferences cp ON cp.customer_id=c.id WHERE c.id=$1`,[customerId]).catch(soft('platform/customer-360-compact customers', ()=>({rows:[]}))),
+    query(`SELECT id,name,duration_days,price_minor,currency,billing_interval FROM plans WHERE active=TRUE AND archived_at IS NULL AND (effective_from IS NULL OR effective_from<=NOW()) AND (effective_until IS NULL OR effective_until>NOW()) AND audience IN('direct','both') AND COALESCE(is_addon,FALSE)=FALSE AND COALESCE(service_type,'jellyfin') IN ('jellyfin','stremio') ORDER BY sort_order,price_minor,name`).catch(soft('platform/customer-360-compact plans', ()=>({rows:[]}))),
+    timeline.load(customerId).catch(soft('platform/customer-360-compact timeline.load', ()=>({auth:[],audit:[]}))),
+    onboardingLink(customerId).catch(soft('platform/customer-360-compact onboardingLink', ()=>null))
   ]);
   return{media:media.rows,timelineData,request,payments:financial.transactions,paymentIncidents:financial.incidents,paymentIdentities:financial.identities,unlinkedPaymentCount:financial.unlinkedCount,discord:discord.rows[0]||null,plans:plans.rows,onboarding};
 }
@@ -221,13 +222,13 @@ async function render(detail,token,options={}){
   const customerId=detail.customer.id;
   const [extra,jellyfinAuthority,stremioAuthority,overseerrAuthority,freeInactivityStatus]=await Promise.all([
     supplementary(customerId),
-    serviceDesiredState.resolveServiceDesiredState(customerId,'jellyfin').catch(()=>({authority:'automatic',desiredState:null})),
-    serviceDesiredState.resolveServiceDesiredState(customerId,'stremio').catch(()=>({authority:'automatic',desiredState:null})),
-    serviceDesiredState.resolveServiceDesiredState(customerId,'overseerr').catch(()=>({authority:'automatic',desiredState:null})),
-    customerInactivityStatus.customerStatus(customerId).catch(()=>({applies:false}))
+    serviceDesiredState.resolveServiceDesiredState(customerId,'jellyfin').catch(soft('platform/customer-360-compact serviceDesiredState.resolveServiceDesiredState', ()=>({authority:'automatic',desiredState:null}))),
+    serviceDesiredState.resolveServiceDesiredState(customerId,'stremio').catch(soft('platform/customer-360-compact serviceDesiredState.resolveServiceDesiredState', ()=>({authority:'automatic',desiredState:null}))),
+    serviceDesiredState.resolveServiceDesiredState(customerId,'overseerr').catch(soft('platform/customer-360-compact serviceDesiredState.resolveServiceDesiredState', ()=>({authority:'automatic',desiredState:null}))),
+    customerInactivityStatus.customerStatus(customerId).catch(soft('platform/customer-360-compact customerInactivityStatus.customerStatus', ()=>({applies:false})))
   ]);
   // Lane-aware "Permissions, libraries & requests…" remain available through the compact Jellyfin & Overseerr settings disclosure below.
-  const accessHtml=await accessCards.accessLibrariesRequests(detail,token,options).catch(()=> '');
+  const accessHtml=await accessCards.accessLibrariesRequests(detail,token,options).catch(soft('platform/customer-360-compact accessCards.accessLibrariesRequests', ()=> ''));
   const hasJellyfinPlan=currentSubscriptions(detail).some(sub=>['jellyfin','bundle'].includes(String(sub.service_type_snapshot||sub.service_type||'jellyfin').toLowerCase()));
   const showAccessSettings=hasJellyfinPlan&&Boolean(accessHtml);
   const current=currentSubscriptions(detail),primary=current.find(sub=>String(sub.id)===String(detail.primaryEntitlement?.subscription_id))||current[0]||null;

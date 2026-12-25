@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express=require('express');
 const csrf=require('../auth/csrf');
 const {query}=require('../db');
@@ -26,7 +27,7 @@ function parseInput(body){const startDate=expenseDate(body.startDate,'Start / ex
 function money(minor,c){return moneyFormat.formatMinor(minor,c);}
 function date(value){if(!value)return'—';const d=calendarDate.startUtc(value);return d?d.toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'}):'—';}
 function recurrenceLabel(value){return({one_time:'One-off',monthly:'Monthly',quarterly:'Quarterly',yearly:'Yearly'})[value]||value;}
-async function audit(req,action,id,metadata={}){await query(`INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,'business_expense',$3,$4::jsonb)`,[req.session.authUserId,action,String(id),JSON.stringify(metadata)]).catch(()=>{});}
+async function audit(req,action,id,metadata={}){await query(`INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,'business_expense',$3,$4::jsonb)`,[req.session.authUserId,action,String(id),JSON.stringify(metadata)]).catch(soft('platform/admin-expenses audit_log'));}
 
 async function revenueSummary(start,end,reporting){return profitability.revenueSummary(start,end,reporting);}
 async function pageData(year){

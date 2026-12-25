@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express=require('express');
 const csrf=require('../auth/csrf');
 const {query}=require('../db');
@@ -146,7 +147,7 @@ function createCustomerPasswordSyncRouter(){
         try{
             const access=await assertMediaPasswordAccess(req.session.customerId,req.params.accountId);
             await provisioning.setJellyfinPassword(req.session.customerId,req.params.accountId,password,{clearSetupRequired:true,clearResetRequired:true});
-            await query(`INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,'customer.media_password.change','customer',$2,$3::jsonb)`,[req.session.customerUserId,req.session.customerId,JSON.stringify({accountId:req.params.accountId,serviceType:access.serviceType,secretStored:false})]).catch(()=>{});
+            await query(`INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,'customer.media_password.change','customer',$2,$3::jsonb)`,[req.session.customerUserId,req.session.customerId,JSON.stringify({accountId:req.params.accountId,serviceType:access.serviceType,secretStored:false})]).catch(soft('platform/customer-password-sync audit_log'));
             return redirectWith(res,'/account/access','message',`${access.label} password updated.`,`account-${req.params.accountId}`);
         }catch(error){return redirectWith(res,'/account/access','error',error.message||'Streaming-service password could not be updated.',`account-${req.params.accountId}`);}
     });
@@ -169,7 +170,7 @@ function createCustomerPasswordSyncRouter(){
             const access=await requestUsers.requestAccessForCustomer(req.session.customerId);
             if(!access?.entitlement_active)throw new Error('Overseerr password management requires an active plan or trial.');
             await requestUsers.setCustomerPassword(req.session.customerId,password);
-            await query(`INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,'customer.request_password.change','customer',$2,'{"secretStored":false}'::jsonb)`,[req.session.customerUserId,req.session.customerId]).catch(()=>{});
+            await query(`INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,'customer.request_password.change','customer',$2,'{"secretStored":false}'::jsonb)`,[req.session.customerUserId,req.session.customerId]).catch(soft('platform/customer-password-sync audit_log'));
             return redirectWith(res,'/account/access','message','Overseerr password updated.','overseerr');
         }catch(error){return redirectWith(res,'/account/access','error',error.message||'Overseerr password could not be updated.','overseerr');}
     });

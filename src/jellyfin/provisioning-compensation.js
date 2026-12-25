@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const { query } = require('../db');
 const registry = require('./registry');
 
@@ -21,7 +22,7 @@ async function recordFailure({ customerId, serverId, userId, stage, cleanupError
         stage,
         cleanupError: safe(cleanupError?.message || cleanupError),
         originalError: safe(originalError?.message || originalError)
-    })]).catch(() => {});
+    })]).catch(soft('jellyfin/provisioning-compensation audit_log'));
 }
 
 async function removeCreatedUser({ customerId, serverId, userId, stage, originalError }) {

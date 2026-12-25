@@ -1,5 +1,6 @@
 'use strict';
 
+const setupSuggestions=require('./setup-suggestions');
 const {query,transaction}=require('../db');
 const jobHealth=require('../automation/job-health');
 const policy=require('./actionable-attention-policy');
@@ -26,14 +27,39 @@ function workerLabel(workerKey){
  return`${humanize(workerKey)} worker`;
 }
 
+// What each check covers, for telling the operator when one of them could not be made.
+const CHECKS={
+ page:{label:'Needs Attention',area:'Operations',href:'/admin/attention'},
+ incidents:{label:'Payment problems',area:'Payments',href:'/admin/commerce'},
+ jobs:{label:'Automatic jobs',area:'Automation',href:'/admin/automation'},
+ workers:{label:'Background workers',area:'Automation',href:'/admin/automation'},
+ servers:{label:'Media servers',area:'Servers',href:'/admin/servers/dashboard'},
+ provisioning:{label:'Customer access',area:'Customers',href:'/admin/provisioning'},
+ notifications:{label:'Message delivery',area:'Notifications',href:'/admin/notifications'},
+ backups:{label:'Backups',area:'Backups',href:'/admin/backups'},
+ stremioSources:{label:'Stremio sources',area:'Servers',href:'/admin/servers/stremio'},
+ providerOperations:{label:'Payment provider operations',area:'Payments',href:'/admin/commerce'},
+ deletionJobs:{label:'Customer deletions',area:'Customers',href:'/admin/provisioning'},
+ suggestions:{label:'Safety settings',area:'Security',href:'/admin/security'},
+};
+
+// A check that fails is itself something to look at. Treating it as "nothing found" once let this page say all was clear when it had
+// not been able to look. The key is dated, so acknowledging it today does not hide the same failure on another day.
+function failedCheck(name,error){
+ const check=CHECKS[name];
+ console.error(`Needs Attention could not check ${check.label.toLowerCase()}:`,error.message);
+ return item({key:key('check',`${name}:${new Date().toISOString().slice(0,10)}`),title:`${check.label} could not be checked`,area:check.area,severity:'warning',detail:`This page cannot tell whether anything here needs you. ${String(error.message||error)}`.slice(0,1000),href:check.href,actionLabel:'Open and check'});
+}
+
 async function sourceItems(){
  const out=[];
+ const unchecked=name=>error=>{out.push(failedCheck(name,error));return{rows:[],failed:true}};
  const now=Date.now();
  const[incidents,jobs,workers,servers,provisioning,notifications,backups,stremioSources,providerOperations,deletionJobs]=await Promise.all([
-  query(`SELECT id,incident_type,incident_status,provider,provider_event_id,provider_case_id,customer_id,scope,access_action,created_at FROM payment_incidents WHERE resolved_at IS NULL ORDER BY created_at DESC LIMIT 100`).catch(()=>({rows:[]})),
-  jobHealth.list().then(rows=>({rows})).catch(()=>({rows:[]})),
-  query(`SELECT worker_key,last_heartbeat_at,draining_at,metadata FROM operational_worker_state ORDER BY worker_key`).catch(()=>({rows:[]})),
-  query(`SELECT id,name,health_status,last_health_check FROM jellyfin_servers WHERE enabled=TRUE AND health_status IN('offline','degraded') ORDER BY name`).catch(()=>({rows:[]})),
+  query(`SELECT id,incident_type,incident_status,provider,provider_event_id,provider_case_id,customer_id,scope,access_action,created_at FROM payment_incidents WHERE resolved_at IS NULL ORDER BY created_at DESC LIMIT 100`).catch(unchecked('incidents')),
+  jobHealth.list().then(rows=>({rows})).catch(unchecked('jobs')),
+  query(`SELECT worker_key,last_heartbeat_at,draining_at,metadata FROM operational_worker_state ORDER BY worker_key`).catch(unchecked('workers')),
+  query(`SELECT id,name,health_status,last_health_check FROM jellyfin_servers WHERE enabled=TRUE AND health_status IN('offline','degraded') ORDER BY name`).catch(unchecked('servers')),
   query(`SELECT cps.customer_id,cps.status,cps.consecutive_failures,cps.last_error,cps.last_attempt_at,cps.last_success_at,cps.next_attempt_at,cps.updated_at,
       COALESCE(NULLIF(c.display_name,''),u.username,c.email,'Customer') customer_name,
       lr.id run_id,lr.action last_action,lr.detail run_detail,lr.started_at run_started_at,
@@ -43,14 +69,14 @@ async function sourceItems(){
     LEFT JOIN app_users u ON u.id=c.user_id
     LEFT JOIN LATERAL(SELECT id,action,detail,started_at FROM provisioning_runs pr WHERE pr.customer_id=cps.customer_id ORDER BY started_at DESC LIMIT 1)lr ON TRUE
     WHERE cps.status IN('failed','blocked')
-    ORDER BY COALESCE(cps.last_attempt_at,cps.updated_at) DESC LIMIT 100`).catch(()=>({rows:[]})),
+    ORDER BY COALESCE(cps.last_attempt_at,cps.updated_at) DESC LIMIT 100`).catch(unchecked('provisioning')),
   query(`SELECT channel,
       COUNT(*) FILTER(WHERE status='dead')::int dead_count,
       COUNT(*) FILTER(WHERE channel='email' AND status='failed' AND attempts>=5 AND created_at<NOW()-INTERVAL '6 hours')::int persistent_count,
       MIN(created_at) FILTER(WHERE status='dead' OR (channel='email' AND status='failed' AND attempts>=5 AND created_at<NOW()-INTERVAL '6 hours')) oldest_at
     FROM notification_outbox
     WHERE status='dead' OR (channel='email' AND status='failed' AND attempts>=5 AND created_at<NOW()-INTERVAL '6 hours')
-    GROUP BY channel ORDER BY channel`).catch(()=>({rows:[]})),
+    GROUP BY channel ORDER BY channel`).catch(unchecked('notifications')),
   query(`WITH latest_success AS(
       SELECT id,status,error,verification_note,verified_at,started_at FROM backup_runs WHERE status='succeeded' ORDER BY started_at DESC LIMIT 1
     ),latest_failure AS(
@@ -64,8 +90,8 @@ async function sourceItems(){
       FROM latest_success s
       WHERE s.verified_at IS NULL AND s.started_at<NOW()-INTERVAL '2 days'
         AND NOT EXISTS(SELECT 1 FROM latest_failure f WHERE f.started_at>s.started_at)
-    ORDER BY started_at DESC`).catch(()=>({rows:[]})),
-  query(`SELECT id,name,auth_state,last_error,updated_at FROM stremio_sources WHERE enabled=TRUE AND auth_state='reconnect_required' ORDER BY updated_at DESC LIMIT 100`).catch(()=>({rows:[]})),
+    ORDER BY started_at DESC`).catch(unchecked('backups')),
+  query(`SELECT id,name,auth_state,last_error,updated_at FROM stremio_sources WHERE enabled=TRUE AND auth_state='reconnect_required' ORDER BY updated_at DESC LIMIT 100`).catch(unchecked('stremioSources')),
   query(`SELECT po.id,po.owner_id customer_id,po.provider,po.operation_type,po.state,po.failure_kind,po.last_error,po.attempt_count,po.updated_at,po.created_at,
       COALESCE(NULLIF(c.display_name,''),u.username,c.email,'Customer') customer_name
     FROM provider_operations po
@@ -73,12 +99,12 @@ async function sourceItems(){
     LEFT JOIN app_users u ON u.id=c.user_id
     WHERE po.manual_review_required=TRUE
       AND po.state IN('planned','provider_applied','local_applied','failed')
-    ORDER BY po.updated_at DESC LIMIT 100`).catch(()=>({rows:[]})),
+    ORDER BY po.updated_at DESC LIMIT 100`).catch(unchecked('providerOperations')),
   query(`SELECT j.id,j.customer_id,j.customer_name,j.status,j.attempt_count,j.last_error,j.next_attempt_at,j.access_held_at,j.updated_at,j.created_at
     FROM customer_deletion_jobs j
     WHERE (j.status='failed' AND j.attempt_count>=3)
        OR (j.status='running' AND j.updated_at<NOW()-INTERVAL '15 minutes')
-    ORDER BY j.updated_at DESC LIMIT 100`).catch(()=>({rows:[]}))
+    ORDER BY j.updated_at DESC LIMIT 100`).catch(unchecked('deletionJobs'))
  ]);
 
  // Payment events are not all incidents requiring human intervention. Refunds
@@ -114,7 +140,7 @@ async function sourceItems(){
 
  const workerByKey=new Map(workers.rows.map(row=>[String(row.worker_key),row]));
  const workerDecisions=new Map();
- for(const expected of ['automation','activity']){
+ if(!workers.failed)for(const expected of ['automation','activity']){
    const row=workerByKey.get(expected)||null,decision=policy.workerDecision(row,now,process.uptime());
    workerDecisions.set(expected,decision);
    if(!decision.visible)continue;
@@ -187,6 +213,7 @@ async function sourceItems(){
  // automation only if they persist across repeated runs.
  for(const row of stremioSources.rows)out.push(item({key:key('stremio-source',row.id),title:`Stremio source must be reconnected: ${row.name}`,area:'Servers',severity:'critical',detail:row.last_error||'Stored source credentials are no longer accepted. Automatic retry cannot repair credentials.',href:`/admin/servers/stremio/${row.id}`,createdAt:row.updated_at,actionLabel:'Reconnect source'}));
 
+ for(const suggestion of await setupSuggestions.list().catch(error=>{unchecked('suggestions')(error);return[]}))out.push(item({...suggestion,key:key('suggestion',suggestion.key),severity:'info'}));
  return out;
 }
 
@@ -221,4 +248,4 @@ async function setState(itemKey,{status='acknowledged',assignedTo=null,note=null
  });
 }
 
-module.exports={list,setState,sourceItems,openSummary,workflowStates,provisioningProblemText,ageLabel};
+module.exports={failedCheck,list,setState,sourceItems,openSummary,workflowStates,provisioningProblemText,ageLabel};

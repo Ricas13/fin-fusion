@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const {query,transaction}=require('../db');
 const permanentAccess=require('../entitlements/permanent-access');
 const subscriptionState=require('../entitlements/subscription-state');
@@ -102,7 +103,7 @@ async function forceAccess(customerId,serverId,{actorUserId=null}={}){
 }
 
 async function returnToPlanRules(customerId,{actorUserId=null}={}){
-  const entitlement=await subscriptionState.effectiveSubscription(customerId,{includeBlocked:true}).catch(()=>null);
+  const entitlement=await subscriptionState.effectiveSubscription(customerId,{includeBlocked:true}).catch(soft('access/admin-force-access-service subscriptionState.effectiveSubscription', ()=>null));
   if(entitlement?.subscription_id){
     await adminControl.clear(customerId,entitlement.subscription_id,{actorUserId,reason:'Returned to normal plan and billing rules'});
   }

@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const Stripe=require('stripe');
 const {query,transaction}=require('../db');
 const providerPricing=require('./provider-plan-pricing');
@@ -222,10 +223,10 @@ async function setStripePlan(current,target,{proration,currency,mapping=null,acc
         // We know no provider call was attempted. Retire that unused decision
         // so recovery cannot charge later and the customer can retry normally.
         const recorded=await (providerMutationAttempted?providerOps.recordError(op.id,error):
-            providerOps.markSuperseded(op.id,error,{result:{providerMutationAttempted:false}})).catch(()=>null);
+            providerOps.markSuperseded(op.id,error,{result:{providerMutationAttempted:false}})).catch(soft('payments/customer-plan-change the provider call', ()=>null));
         const terminal=recorded?.state==='failed'&&['terminal','superseded'].includes(recorded?.failure_kind);
         if((!providerMutationAttempted||terminal)&&placementReservation?.placement_lease_id&&mediaServer?.id){
-            await provisioningHelpers.releaseDefinitivePlacementFailure(current.customer_id,mediaServer.id,placementReservation.placement_lease_id).catch(()=>{});
+            await provisioningHelpers.releaseDefinitivePlacementFailure(current.customer_id,mediaServer.id,placementReservation.placement_lease_id).catch(soft('payments/customer-plan-change provisioningHelpers.releaseDefinitivePlacementFailure'));
         }
         const refusal=paymentRefusalFromStripeError(error);
         const surfaced=refusal||error;
@@ -288,7 +289,7 @@ async function scheduleStripeProvider(current,target,change,{currency,mapping=nu
         return{...change,provider_schedule_id:updated.id,provider_schedule_state:updated.status,source_price_id:sourcePrice,target_price_id:mapping.external_id,target_access_quantity:targetQuantity,target_variant_kind:targetKind,provider_operation_id:op.id,mapping};
     }catch(error){
         if(error&&typeof error==='object')error.planChangeMutationAttempted=providerMutationAttempted;
-        const recorded=await providerOps.recordError(op.id,error,error.planChangeRefusal&&!providerMutationAttempted?{terminal:true}:{}).catch(()=>null);
+        const recorded=await providerOps.recordError(op.id,error,error.planChangeRefusal&&!providerMutationAttempted?{terminal:true}:{}).catch(soft('payments/customer-plan-change providerOps.recordError', ()=>null));
         if(error&&typeof error==='object'){
             error.providerOperationId=op.id;
             error.providerOperationTerminal=recorded?.state==='failed'&&recorded?.failure_kind==='terminal';
@@ -359,9 +360,9 @@ async function requestChangeUnlocked({customerId,targetPlanCode,targetCurrency='
             const scheduled=await scheduleStripeProvider(current,target,local,{currency:target.currency,mapping,accessQuantity:quantity});
             return{handled:true,mode:'period_end',message:`Plan change to ${target.name} · ${targetAccessLabel(target)} (${target.currency}) is scheduled in Stripe for your next renewal (${new Date(scheduled.effective_at).toLocaleDateString('en-GB')}).`};
         }catch(error){
-            if(!local){if(scheduledPlacement?.placement_lease_id)await releaseScheduledMediaPlacement(customerId,targetMediaServer?.id).catch(()=>{});throw error;}
+            if(!local){if(scheduledPlacement?.placement_lease_id)await releaseScheduledMediaPlacement(customerId,targetMediaServer?.id).catch(soft('payments/customer-plan-change releaseScheduledMediaPlacement'));throw error;}
             const terminal=Boolean((error.planChangeRefusal&&!error.planChangeMutationAttempted)||error.providerOperationTerminal);
-            if(terminal&&targetMediaServer?.id)await releaseScheduledMediaPlacement(customerId,targetMediaServer.id).catch(()=>{});
+            if(terminal&&targetMediaServer?.id)await releaseScheduledMediaPlacement(customerId,targetMediaServer.id).catch(soft('payments/customer-plan-change releaseScheduledMediaPlacement'));
             await query(`UPDATE customer_plan_changes SET state=CASE WHEN $3::boolean THEN 'failed' ELSE state END,error=$2,updated_at=NOW() WHERE id=$1`,[local.id,String(error.message).slice(0,1000),terminal]);
             throw error;
         }
@@ -436,7 +437,7 @@ async function applyDueStripe(){
                     }
                     await applySnapshot(db,current.subscription_id,target,mapping,{mediaLocation:dueMediaLocation,mediaServerId:dueMediaServer?.id||null});
                 });
-                await releaseScheduledMediaPlacement(change.customer_id,change.target_media_server_id).catch(()=>{});
+                await releaseScheduledMediaPlacement(change.customer_id,change.target_media_server_id).catch(soft('payments/customer-plan-change releaseScheduledMediaPlacement'));
                 await provisioning.reconcileCustomer(change.customer_id);
                 await query(`UPDATE customer_plan_changes SET state='applied',provider_schedule_state='applied',error=NULL,updated_at=NOW() WHERE id=$1 AND state='pending'`,[change.id]);
                 summary.succeeded++;return;
@@ -493,7 +494,7 @@ async function expireDuePaypal(){
     }
     return summary;
 }
-async function cancelPendingChangeUnlocked(customerId,actorUserId=null){const pending=await pendingForCustomer(customerId);if(!pending)throw new Error('There is no open plan change to cancel.');let warning='';if(pending.provider==='stripe'&&pending.provider_schedule_id){const client=await stripeClient();try{const schedule=await client.subscriptionSchedules.retrieve(pending.provider_schedule_id);if(['active','not_started'].includes(String(schedule.status)))await client.subscriptionSchedules.release(schedule.id);}catch(error){throw new Error(`Stripe schedule could not be released safely: ${error.message}`);}}if(pending.provider==='paypal'&&pending.provider_action_required)warning=' Your existing PayPal renewal state is unchanged; cancelling this target does not create or restore a PayPal agreement.';await transaction(async client=>{await client.query(`UPDATE customer_plan_changes SET state='cancelled',provider_schedule_state=CASE WHEN provider='stripe' THEN 'released' ELSE provider_schedule_state END,updated_at=NOW() WHERE id=$1`,[pending.id]);await client.query(`INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,'customer.plan_change.cancel','customer',$2,$3::jsonb)`,[actorUserId,customerId,JSON.stringify({changeId:pending.id,targetPlanId:pending.target_plan_id,targetAccessQuantity:pending.target_access_quantity,targetVariantKind:pending.target_variant_kind,targetMediaServerId:pending.target_media_server_id||null,effectiveAt:pending.effective_at,provider:pending.provider,providerScheduleId:pending.provider_schedule_id,previousState:pending.state})]);});await releaseScheduledMediaPlacement(customerId,pending.target_media_server_id).catch(()=>{});return{...pending,warning};}
+async function cancelPendingChangeUnlocked(customerId,actorUserId=null){const pending=await pendingForCustomer(customerId);if(!pending)throw new Error('There is no open plan change to cancel.');let warning='';if(pending.provider==='stripe'&&pending.provider_schedule_id){const client=await stripeClient();try{const schedule=await client.subscriptionSchedules.retrieve(pending.provider_schedule_id);if(['active','not_started'].includes(String(schedule.status)))await client.subscriptionSchedules.release(schedule.id);}catch(error){throw new Error(`Stripe schedule could not be released safely: ${error.message}`);}}if(pending.provider==='paypal'&&pending.provider_action_required)warning=' Your existing PayPal renewal state is unchanged; cancelling this target does not create or restore a PayPal agreement.';await transaction(async client=>{await client.query(`UPDATE customer_plan_changes SET state='cancelled',provider_schedule_state=CASE WHEN provider='stripe' THEN 'released' ELSE provider_schedule_state END,updated_at=NOW() WHERE id=$1`,[pending.id]);await client.query(`INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,'customer.plan_change.cancel','customer',$2,$3::jsonb)`,[actorUserId,customerId,JSON.stringify({changeId:pending.id,targetPlanId:pending.target_plan_id,targetAccessQuantity:pending.target_access_quantity,targetVariantKind:pending.target_variant_kind,targetMediaServerId:pending.target_media_server_id||null,effectiveAt:pending.effective_at,provider:pending.provider,providerScheduleId:pending.provider_schedule_id,previousState:pending.state})]);});await releaseScheduledMediaPlacement(customerId,pending.target_media_server_id).catch(soft('payments/customer-plan-change releaseScheduledMediaPlacement'));return{...pending,warning};}
 async function cancelPendingChange(customerId,actorUserId=null){return withPlanChangeLock(customerId,()=>cancelPendingChangeUnlocked(customerId,actorUserId));}
 
 async function pendingForCustomer(customerId){const result=await query(`SELECT pc.*,p.name target_plan_name,p.code target_plan_code FROM customer_plan_changes pc JOIN plans p ON p.id=pc.target_plan_id WHERE pc.customer_id=$1 AND pc.state IN ('pending','awaiting_checkout') ORDER BY pc.created_at DESC LIMIT 1`,[customerId]);return result.rows[0]||null;}

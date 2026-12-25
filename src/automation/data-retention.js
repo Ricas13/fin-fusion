@@ -6,7 +6,7 @@ const DEFAULT_POLICY = Object.freeze({
     enabled: true,
     batchSize: 500,
     classes: Object.freeze({
-        playbackHistoryDays: 180,
+        playbackHistoryDays: 3650, // the same ten years scripts/activity-worker.js keeps, for yearly reports
         securityEventDays: 365,
         auditLogDays: 730,
         paymentEventDays: 365,

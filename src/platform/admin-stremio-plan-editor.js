@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express = require('express');
 const { query } = require('../db');
 const csrf = require('../auth/csrf');
@@ -41,9 +42,9 @@ async function loadData(planId) {
   const plan = planResult.rows[0];
   const [live, price, sources, payment, discordCatalogue] = await Promise.all([
     query(`SELECT COUNT(DISTINCT customer_id)::int n FROM subscriptions WHERE ${activeSubscriptionSql()}`, [planId]),
-    planPricing.resolvePortalPrice(planId).catch(() => null),
-    sourcePool.planSources(planId).catch(() => []),
-    paymentOptions.mappings(planId).catch(() => null),
+    planPricing.resolvePortalPrice(planId).catch(soft('platform/admin-stremio-plan-editor planPricing.resolvePortalPrice', () => null)),
+    sourcePool.planSources(planId).catch(soft('platform/admin-stremio-plan-editor sourcePool.planSources', () => [])),
+    paymentOptions.mappings(planId).catch(soft('platform/admin-stremio-plan-editor paymentOptions.mappings', () => null)),
     discordRoles.roleCatalogue()
   ]);
   return { plan, live: Number(live.rows[0]?.n || 0), price: price || { price_minor: plan.price_minor, currency: plan.currency }, sources, payment, discordCatalogue };

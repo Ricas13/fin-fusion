@@ -1,4 +1,5 @@
 'use strict';
+const { soft } = require('./soft-failure');
 const express=require('express');
 const {query}=require('../db');
 const runtimeSettings=require('./runtime-settings');
@@ -296,7 +297,7 @@ async function data(customerId,rawRange,rawScope='all'){
   const [activityRows,eventRows,freeUsage,portal,insights]=await Promise.all([
     query(`SELECT ph.started_at,ph.ended_at,ph.last_seen_at,ph.item_name,ph.item_type,ph.client_name,ph.device_name,ph.playback_method,ph.progress_reported,ph.observed_last_at IS NOT NULL AS native_observed,ph.observed_confirmed_seconds AS native_confirmed_seconds,${safeDurationSql('ph')} AS duration_seconds,js.name server_name FROM playback_history ph JOIN jellyfin_servers js ON js.id=ph.server_id WHERE ph.customer_id=$1 AND ($2::timestamptz IS NULL OR COALESCE(ph.last_seen_at,ph.started_at)>=$2::timestamptz)${playbackScopeClause} ORDER BY COALESCE(ph.last_seen_at,ph.started_at) DESC LIMIT 100`,[customerId,startAt?startAt.toISOString():null]),
     query(`SELECT created_at,decision,reason,stream_limit,stream_count AS observed_streams FROM stream_policy_events WHERE customer_id=$1 AND ($2::timestamptz IS NULL OR created_at>=$2::timestamptz)${eventScopeClause} ORDER BY created_at DESC LIMIT 100`,[customerId,startAt?startAt.toISOString():null]),
-    inactivityStatus.customerStatus(customerId).catch(()=>({applies:false,telemetry:{ready:false}})),
+    inactivityStatus.customerStatus(customerId).catch(soft('platform/customer-activity inactivityStatus.customerStatus', ()=>({applies:false,telemetry:{ready:false}}))),
     customers.getCurrentCustomerPortal(customerId),
     insightData(customerId,rawRange,scope.key).catch(error=>{
       console.warn('Customer activity personalised analytics unavailable; rendering core activity page:',{error:error.message});

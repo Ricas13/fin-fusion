@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express = require('express');
 const csrf = require('../auth/csrf');
 const manualEntitlement = require('../entitlements/admin-manual-entitlement-service');
@@ -85,7 +86,7 @@ function createAdminManualEntitlementRouter() {
         } catch (error) {
             // Refused only because the plan is full and the administrator has not yet agreed to override it: ask, don't fail.
             if (capacityConfirm.isCapacityRefusal(error) && !(input && input.allowOverCapacity)) {
-                const row = (await query(`SELECT COALESCE(NULLIF(display_name,''),NULLIF(email,''),'Customer') AS name FROM customers WHERE id=$1`, [req.params.customerId]).catch(() => ({ rows: [] }))).rows[0];
+                const row = (await query(`SELECT COALESCE(NULLIF(display_name,''),NULLIF(email,''),'Customer') AS name FROM customers WHERE id=$1`, [req.params.customerId]).catch(soft('platform/admin-manual-entitlement customers', () => ({ rows: [] })))).rows[0];
                 if (row) {
                     const tab = input?.returnTab || 'access';
                     return res.send(capacityConfirm.confirmPage(req, { customer: { id: req.params.customerId, name: row.name }, message: String(error.message || 'This plan is currently full.'), what: 'grant this plan', actionPath: `/admin/users/${encodeURIComponent(req.params.customerId)}/manual-grant`, backHref: customerPath(req.params.customerId, tab) }));

@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express = require('express');
 const { query } = require('../db');
 const csrf = require('../auth/csrf');
@@ -40,7 +41,7 @@ async function planById(id) {
 
 async function placementData(plan) {
     if(!jellyfinPlan(plan))return {servers:[],restricted:false};
-    await placement.refreshFleetSnapshot().catch(() => {});
+    await placement.refreshFleetSnapshot().catch(soft('platform/admin-plan-placement-fleet placement.refreshFleetSnapshot'));
     const result = await query(`
         SELECT js.id,js.name,js.slug,js.server_class,js.location,js.enabled,js.allow_new_users,
                js.trial_enabled,js.paid_enabled,js.priority,js.max_users,js.health_status,

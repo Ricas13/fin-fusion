@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const { query, transaction } = require('../db');
 const { encryptWithEnv, decryptWithEnv } = require('./purpose-crypto');
 const { canonicalPath } = require('../platform/canonical-path');
@@ -191,7 +192,7 @@ async function middleware(req, res, next) {
           `INSERT INTO audit_log(action,entity_type,entity_id,metadata)
            VALUES('public.turnstile.reject','public_request',$1,$2::jsonb)`,
           [req.path, JSON.stringify({ action: expectedAction, errors: result['error-codes'] || [] })]
-        ).catch(() => {});
+        ).catch(soft('security/public-abuse-protection audit_log'));
         res.status(400).setHeader('Cache-Control', 'no-store');
         return res.send(verificationFailure(req.path));
       }

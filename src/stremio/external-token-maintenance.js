@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const {query,transaction}=require('../db');
 const client=require('./source-client');
 const operationLock=require('./operation-lock');
@@ -84,7 +85,7 @@ async function rotateDueTokens({limit=25}={}){
   let rotated=0,failed=0,skipped=0;
   for(const source of rows){
     try{const result=await rotateSourceToken(source);if(result?.skipped)skipped++;else rotated++;}
-    catch(error){failed++;await query(`UPDATE stremio_sources SET last_auth_check_at=NOW(),last_error=$2,token_rotates_at=NOW()+INTERVAL '1 hour',updated_at=NOW() WHERE id=$1`,[source.id,String(error.message||error).slice(0,1000)]).catch(()=>{});console.error(`Stremio source token rotation failed for ${source.name}:`,error.message);}
+    catch(error){failed++;await query(`UPDATE stremio_sources SET last_auth_check_at=NOW(),last_error=$2,token_rotates_at=NOW()+INTERVAL '1 hour',updated_at=NOW() WHERE id=$1`,[source.id,String(error.message||error).slice(0,1000)]).catch(soft('stremio/external-token-maintenance stremio_sources'));console.error(`Stremio source token rotation failed for ${source.name}:`,error.message);}
   }
   return{total:rows.length,rotated,skipped,failed};
 }
@@ -106,7 +107,7 @@ async function revokeRetiredTokens({limit=100,sourceId=null,force=false}={}){
       revoked++;
     }catch(error){
       failed++;
-      await query(`UPDATE stremio_source_retired_tokens SET last_attempt_at=NOW(),attempt_count=attempt_count+1,last_error=$2,revoke_at=NOW()+INTERVAL '1 hour' WHERE id=$1`,[row.id,String(error.message||error).slice(0,1000)]).catch(()=>{});
+      await query(`UPDATE stremio_source_retired_tokens SET last_attempt_at=NOW(),attempt_count=attempt_count+1,last_error=$2,revoke_at=NOW()+INTERVAL '1 hour' WHERE id=$1`,[row.id,String(error.message||error).slice(0,1000)]).catch(soft('stremio/external-token-maintenance stremio_source_retired_tokens'));
       console.error(`Stremio retired token revocation failed for ${row.source_name||row.source_id}:`,error.message);
     }
   }

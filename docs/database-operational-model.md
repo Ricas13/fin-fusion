@@ -25,7 +25,7 @@ The canonical configuration is `platform_settings.data_retention_v1`. Defaults a
 
 | Data class | Default | Eligibility / safeguard |
 | --- | ---: | --- |
-| `playback_history` | 180 days | ended playback only; active/incomplete rows survive |
+| `playback_history` | 10 years | ended playback only; active/incomplete rows survive |
 | `auth_events` | 365 days | append-only security event history |
 | `audit_log` | 730 days | finance/provider/subscription audit actions/entities are excluded |
 | `payment_events` | 365 days | processed successfully only; pending and `processing_error` rows survive |

@@ -1,11 +1,12 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const {query}=require('../db');
 const reportingCurrency=require('../platform/reporting-currency');
 
 const CURRENCIES=Object.freeze(['GBP','USD','EUR']);
 function cleanCurrency(value,fallback='GBP'){const c=String(value||'').trim().toUpperCase();return CURRENCIES.includes(c)?c:String(fallback||'GBP').toUpperCase();}
-async function platformDefaultCurrency(){const cfg=await reportingCurrency.get().catch(()=>({currency:'GBP'}));return cleanCurrency(cfg.currency,'GBP');}
+async function platformDefaultCurrency(){const cfg=await reportingCurrency.get().catch(soft('payments/plan-pricing reportingCurrency.get', ()=>({currency:'GBP'})));return cleanCurrency(cfg.currency,'GBP');}
 async function userPreferredCurrency(_userId,{fallback=null}={}){return cleanCurrency(await platformDefaultCurrency(),fallback||'GBP');}
 async function saveUserPreferredCurrency(_userId,currency,_actorUserId=null){const requested=cleanCurrency(currency,'GBP'),current=await platformDefaultCurrency();if(requested!==current)throw new Error(`Currency is controlled platform-wide in Settings → Portal currency. The current portal currency is ${current}.`);return current;}
 async function resolvePrice(planId,currency,{allowFallback=true}={}){const wanted=cleanCurrency(currency,'GBP');const r=await query(`SELECT * FROM plan_prices WHERE plan_id=$1 AND active=TRUE AND currency=$2 LIMIT 1`,[planId,wanted]);if(r.rowCount)return r.rows[0];if(!allowFallback)return null;const fallback=await query(`SELECT * FROM plan_prices WHERE plan_id=$1 AND active=TRUE ORDER BY is_default DESC,created_at LIMIT 1`,[planId]);return fallback.rows[0]||null;}

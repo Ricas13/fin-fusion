@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const planCapacity=require('../entitlements/plan-capacity');
 const accessVariants=require('./stream-variants');
 
@@ -21,9 +22,9 @@ function capacityOptions(plan,variant){const kind=variantKind(plan,variant),quan
 function preferredVariant(plan,variants){const list=Array.isArray(variants)?variants:[],base=accessVariants.baseQuantity(plan),available=list.filter(v=>!v?.capacity?.soldOut);return available.find(v=>variantQuantity(plan,v)===base)||available[0]||list.find(v=>variantQuantity(plan,v)===base)||list[0]||null;}
 function familyCapacity(plan,baseCapacity,variants){const list=Array.isArray(variants)?variants:[];if(!list.length)return baseCapacity;const available=list.filter(v=>!v?.capacity?.soldOut),preferred=preferredVariant(plan,list),representative=preferred?.capacity||baseCapacity||fallbackCapacity(plan),soldOut=available.length===0;return{...representative,soldOut,label:soldOut?(representative?.soldOut?representative.label:'Currently full'):(representative?.label||'Available'),kind:soldOut?(representative?.soldOut?representative.kind:'sold'):(representative?.kind||'available'),familyVariantQuantity:preferred?variantQuantity(plan,preferred):accessVariants.baseQuantity(plan)};}
 async function decoratePlan(plan,{usage=planCapacity.usage}={}){
-  const baseCapacity=await usage(plan.id).catch(()=>fallbackCapacity(plan)),raw=Array.isArray(plan.access_variants)?plan.access_variants:[];
+  const baseCapacity=await usage(plan.id).catch(soft('payments/access-variant-capacity usage', ()=>fallbackCapacity(plan))),raw=Array.isArray(plan.access_variants)?plan.access_variants:[];
   if(!raw.length)return{...plan,capacity:baseCapacity,preferred_access_variant:null};
-  const variants=await Promise.all(raw.map(async variant=>({...variant,capacity:await usage(plan.id,undefined,capacityOptions(plan,variant)).catch(()=>baseCapacity)}))),preferred=preferredVariant(plan,variants);
+  const variants=await Promise.all(raw.map(async variant=>({...variant,capacity:await usage(plan.id,undefined,capacityOptions(plan,variant)).catch(soft('payments/access-variant-capacity usage', ()=>baseCapacity))}))),preferred=preferredVariant(plan,variants);
   return{...plan,base_capacity:baseCapacity,capacity:familyCapacity(plan,baseCapacity,variants),access_variants:variants,preferred_access_variant:preferred};
 }
 async function decoratePlans(plans,options={}){return Promise.all((Array.isArray(plans)?plans:[]).map(plan=>decoratePlan(plan,options)));}

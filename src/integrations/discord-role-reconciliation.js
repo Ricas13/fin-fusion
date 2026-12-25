@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const { query } = require('../db');
 const scanCursor = require('../automation/scan-cursor');
 
@@ -35,11 +36,11 @@ async function reconcileCustomerDiscordRoles(customerId, { requestRetryOnError =
         // Missing/ambiguous plan configuration is not transient and is surfaced
         // by the regular sweep instead of creating an immediate retry loop.
         if (requestRetryOnError && Array.isArray(result?.errors) && result.errors.length) {
-            await requestRoleRetry().catch(() => null);
+            await requestRoleRetry().catch(soft('integrations/discord-role-reconciliation requestRoleRetry', () => null));
         }
         return result;
     } catch (error) {
-        if (requestRetryOnError) await requestRoleRetry().catch(() => null);
+        if (requestRetryOnError) await requestRoleRetry().catch(soft('integrations/discord-role-reconciliation requestRoleRetry', () => null));
         throw error;
     }
 }

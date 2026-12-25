@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const crypto = require('crypto');
 const { query } = require('../db');
 const lifecycle = require('./lifecycle');
@@ -112,7 +113,7 @@ async function abandonCheckout(providerCheckoutId,deps={}){
       catch(error){if(!captureDeclined(error))throw error;}
     }
     const released=await done();
-    const latest=await fetchOrder(id).catch(()=>null);
+    const latest=await fetchOrder(id).catch(soft('payments/paypal fetchOrder', ()=>null));
     if(String(latest?.status||'').toUpperCase()==='COMPLETED'){await activateOrder(latest);return confirmed;}
     return released;
   }

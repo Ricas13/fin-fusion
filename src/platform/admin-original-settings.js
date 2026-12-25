@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express=require('express');
 const {query}=require('../db');
 const csrf=require('../auth/csrf');
@@ -30,11 +31,11 @@ async function load(){
   await Promise.all([runtimeSettings.ensureLoaded(),providerSettings.ensureLoaded(),requestServiceSettings.ensureLoaded()]);
   const [stripe,paypal,requests,email,notifications,abuse,pending,support,ops,cleanup]=await Promise.all([
     providerSettings.status('stripe'),providerSettings.status('paypal'),requestServiceSettings.status(),
-    emailSettings.status().catch(()=>({configured:false,enabled:false})),
-    notificationSettings.status().catch(()=>({telegramEnabled:false,telegramConfigured:false,discordEnabled:false,discordConfigured:false,whatsappEnabled:false,whatsappConfigured:false})),
-    protection.get().catch(()=>({enabled:false,siteKey:'',secretConfigured:false,protectRegistration:true,protectPasswordReset:true})),
-    pendingRegistrations.stats().catch(()=>({pending:0,expired:0})),
-    supportPolicy.get().catch(()=>({docsUrl:'',supportUrl:'',supportEmail:''})),
+    emailSettings.status().catch(soft('platform/admin-original-settings emailSettings.status', ()=>({configured:false,enabled:false}))),
+    notificationSettings.status().catch(soft('platform/admin-original-settings notificationSettings.status', ()=>({telegramEnabled:false,telegramConfigured:false,discordEnabled:false,discordConfigured:false,whatsappEnabled:false,whatsappConfigured:false}))),
+    protection.get().catch(soft('platform/admin-original-settings protection.get', ()=>({enabled:false,siteKey:'',secretConfigured:false,protectRegistration:true,protectPasswordReset:true}))),
+    pendingRegistrations.stats().catch(soft('platform/admin-original-settings pendingRegistrations.stats', ()=>({pending:0,expired:0}))),
+    supportPolicy.get().catch(soft('platform/admin-original-settings supportPolicy.get', ()=>({docsUrl:'',supportUrl:'',supportEmail:''}))),
     operations.get(),activationPolicy()
   ]);
   return{

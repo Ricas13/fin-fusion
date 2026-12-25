@@ -1,6 +1,7 @@
 'use strict';
 
 const { getPool, query } = require('../db');
+const { mapServers } = require('./server-concurrency');
 const registry = require('./registry');
 const activity = require('./activity');
 
@@ -218,7 +219,7 @@ async function runFourKTranscodeCycle() {
     const serverIds = [...new Set(policies.map(row => String(row.server_id)))];
     const summary = { skipped: false, inspectedServers: 0, violations: 0, stopped: 0, failedServers: 0, mode: cfg.effectiveMode };
 
-    for (const serverId of serverIds) {
+    await mapServers(serverIds, async serverId => {
       let sessions;
       try {
         sessions = await registry.request(serverId, `/Sessions?activeWithinSeconds=${encodeURIComponent(cfg.activeWindowSeconds)}`);
@@ -227,7 +228,7 @@ async function runFourKTranscodeCycle() {
       } catch (error) {
         summary.failedServers += 1;
         console.warn(`4K transcode policy skipped server ${serverId}: ${error.message}`);
-        continue;
+        return;
       }
 
       for (const session of sessions) {
@@ -246,7 +247,7 @@ async function runFourKTranscodeCycle() {
 
         if (await stopConfirmedFourKTranscode(policy, session, cfg)) summary.stopped += 1;
       }
-    }
+    });
     return summary;
   } finally {
     if (locked) {

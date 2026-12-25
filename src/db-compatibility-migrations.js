@@ -24,7 +24,9 @@ const REPEATABLE_COMPATIBILITY_MIGRATIONS = new Set([
   '20261211120000_recurring_renewal_grace.sql',
   '20261225120000_one_time_payment_grace.sql',
   '20261225121000_one_time_winback_offers.sql',
-  '20261225122000_free_server_waiting_list.sql'
+  '20261225122000_free_server_waiting_list.sql',
+  '20261225123000_keep_watch_history.sql',
+  '20261225124000_watchdog_alerts.sql'
 ]);
 
 // Database functions the application calls that only a repeatable migration

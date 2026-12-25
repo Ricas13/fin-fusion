@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express=require('express');
 const csrf=require('../auth/csrf');
 const routeRateLimit=require('../security/route-rate-limit');
@@ -69,7 +70,7 @@ function createAdminPortalCredentialRecoveryRouter(){
         reason,
         requestMeta:requestMeta(req)
       });
-      if(outcome.oldEmailVerified)notifyPreviousAddress({to:outcome.oldEmail,...outcome}).catch(()=>{});
+      if(outcome.oldEmailVerified)notifyPreviousAddress({to:outcome.oldEmail,...outcome}).catch(soft('platform/admin-portal-credential-recovery notifyPreviousAddress'));
       return res.redirect(back(req.params.customerId,`Portal recovery completed. ${outcome.revoked} portal session(s) revoked. Jellyfin/Overseerr credentials were not changed.`));
     }catch(error){return res.redirect(back(req.params.customerId,'',String(error.message||'Portal recovery failed.')));}
   });

@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const crypto=require('crypto');
 const {query}=require('../db');
 const provisioning=require('../jellyfin/provisioning-helpers');
@@ -60,7 +61,7 @@ async function disableMapping(row,reason='Managed Stremio access suspended'){
     await query(`UPDATE stremio_managed_accounts SET status='suspended',last_error=$2,updated_at=NOW() WHERE id=$1`,[row.mapping_id,String(reason).slice(0,1000)]);
     return true;
   }catch(error){
-    await query(`UPDATE stremio_managed_accounts SET status='error',last_error=$2,updated_at=NOW() WHERE id=$1`,[row.mapping_id,String(error?.message||error).slice(0,1000)]).catch(()=>{});
+    await query(`UPDATE stremio_managed_accounts SET status='error',last_error=$2,updated_at=NOW() WHERE id=$1`,[row.mapping_id,String(error?.message||error).slice(0,1000)]).catch(soft('stremio/managed-entitlements stremio_managed_accounts'));
     throw error;
   }
 }
@@ -94,7 +95,7 @@ async function recreateMissingManagedAccount(entitlement,server,account,effectiv
   const stale={accountId:account.id,serverId:account.server_id,remoteUserId:account.jellyfin_user_id,username:account.jellyfin_username};
   clearPresence(account);policyReady.delete(policyKey(account));
   await provisioning.deleteJellyfinAccount(account,{reason:'Remote managed Stremio identity was already missing during reconciliation'});
-  await query(`DELETE FROM stremio_managed_accounts WHERE entitlement_id=$1 AND server_id=$2`,[entitlement.id,server.id]).catch(()=>{});
+  await query(`DELETE FROM stremio_managed_accounts WHERE entitlement_id=$1 AND server_id=$2`,[entitlement.id,server.id]).catch(soft('stremio/managed-entitlements stremio_managed_accounts'));
   const created=await createMapping(entitlement,server,effective);
   await query(`INSERT INTO audit_log(action,entity_type,entity_id,metadata) VALUES('stremio.managed.remote_missing.recreated','customer',$1,$2::jsonb)`,[entitlement.customer_id,JSON.stringify({...stale,newMappingId:created.id,newAccountId:created.jellyfin_account_id})]);
   return created;
@@ -105,7 +106,7 @@ async function ensure(entitlement){
   const sources=await managedSources.enabled(),allowedIds=sources.map(source=>source.id);await disableStale(entitlement,allowedIds);if(!sources.length)return[];
   const plan=await planFor(entitlement),effective=await provisioning.effectivePolicyForCustomer(entitlement.customer_id,plan);
   const settled=await Promise.allSettled(sources.map(source=>ensureSource(entitlement,source,effective)));
-  const ready=[];for(let i=0;i<settled.length;i+=1){const result=settled[i],source=sources[i];if(result.status==='fulfilled'){ready.push(result.value);continue;}await query(`UPDATE stremio_managed_accounts SET status='error',last_error=$3,updated_at=NOW() WHERE entitlement_id=$1 AND server_id=$2`,[entitlement.id,source.id,String(result.reason?.message||result.reason).slice(0,1000)]).catch(()=>{});console.warn(`Managed Stremio identity provisioning failed on ${source.name}:`,result.reason?.message||result.reason);}return ready;
+  const ready=[];for(let i=0;i<settled.length;i+=1){const result=settled[i],source=sources[i];if(result.status==='fulfilled'){ready.push(result.value);continue;}await query(`UPDATE stremio_managed_accounts SET status='error',last_error=$3,updated_at=NOW() WHERE entitlement_id=$1 AND server_id=$2`,[entitlement.id,source.id,String(result.reason?.message||result.reason).slice(0,1000)]).catch(soft('stremio/managed-entitlements stremio_managed_accounts'));console.warn(`Managed Stremio identity provisioning failed on ${source.name}:`,result.reason?.message||result.reason);}return ready;
 }
 async function mappings(entitlement){await ensure(entitlement);const accounts=await managedSources.accountsForEntitlement(entitlement.id),pending=accounts.filter(account=>!policyReady.has(policyKey(account)));if(pending.length){const plan=await planFor(entitlement),effective=await provisioning.effectivePolicyForCustomer(entitlement.customer_id,plan);for(const account of pending)await applyPolicy(account,effective,false);}return accounts;}
 async function syncActive(){

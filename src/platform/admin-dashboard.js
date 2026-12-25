@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const { esc, layout } = require('./admin-html');
 const { renderMain } = require('./admin-dashboard-main');
 const { rangeControls } = require('./admin-dashboard-view');
@@ -30,7 +31,7 @@ async function dashboardPage(req,res){
   if(!isNativeAdmin(req))return res.redirect('/login?session=expired');
   res.setHeader('Cache-Control','no-store, private, max-age=0');res.setHeader('Pragma','no-cache');
   try{
-    await Promise.all([runtimeSettings.ensureLoaded(),reportingCurrency.refreshRates().catch(()=>null)]);
+    await Promise.all([runtimeSettings.ensureLoaded(),reportingCurrency.refreshRates().catch(soft('platform/admin-dashboard reportingCurrency.refreshRates', ()=>null))]);
     const[{ctx,html},control]=await Promise.all([renderMain(req),controlCenter.controlCenterData()]);
     ctx.data.controlCenter=control;
     const stats=ctx.data;

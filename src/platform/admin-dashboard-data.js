@@ -52,7 +52,7 @@ async function dashboardData(range = null, reporting = null) {
         setupReadiness(),
         dashboardOptions(),
         legacyPolicyMetrics(),
-        attention.list().catch(() => []),
+        attention.list().catch(error => [attention.failedCheck('page', error)]),
         subscriptionAnalytics.effectivePrimarySummary(new Date())
     ]);
     analytics.current.activeCustomers = Number(effectivePrimary.activeCustomers || 0);

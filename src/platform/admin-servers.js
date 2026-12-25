@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft, report } = require('./soft-failure');
 const express = require('express');
 const { query, transaction } = require('../db');
 const csrf = require('../auth/csrf');
@@ -252,14 +253,14 @@ function createAdminServersRouter() {
     router.get(`/admin/servers/${SERVER_ID_PARAM}/edit`, async (req,res,next) => { try { const server=await serverDetail(req.params.serverId); if(!server)return res.status(404).send('Server not found'); return res.render('admin/server-form',await renderLocals(req,server)); } catch(error){next(error);} });
     router.post('/admin/servers', async (req,res) => {
         if (!csrf.verify(req)) return res.status(403).send('Invalid or expired security token');
-        try { const form=parseServerForm(req.body,{apiKeyRequired:true}),id=await createServer(req.session.authUserId,form),providerLabel=registry.mediaProvider.label(form.mediaServerType); try{await registry.healthcheckServer(id);}catch(_){} return res.redirect('/admin/servers?message='+encodeURIComponent(`${providerLabel} server added and credentials validated.`)); }
+        try { const form=parseServerForm(req.body,{apiKeyRequired:true}),id=await createServer(req.session.authUserId,form),providerLabel=registry.mediaProvider.label(form.mediaServerType); try{await registry.healthcheckServer(id);}catch(error){report('platform/admin-servers first health check',error);} return res.redirect('/admin/servers?message='+encodeURIComponent(`${providerLabel} server added and credentials validated.`)); }
         catch(error){console.warn('Admin server create rejected:',error.message);return res.redirect(formErrorRedirect('/admin/servers/new',error));}
     });
     router.post(`/admin/servers/${SERVER_ID_PARAM}/test`, async (req,res) => {
         if (!csrf.verify(req)) return res.status(403).send('Invalid or expired security token');
         const started=Date.now();
         try { const server=await serverDetail(req.params.serverId),secret=await registry.getServerSecret(req.params.serverId); if(!server||!secret)return res.status(404).send('Server not found'); const info=await probeCredentials(secret.base_url,secret.apiKey,secret.media_server_type),latencyMs=Date.now()-started,serverName=cleanText(info.ServerName,100)||server.name,version=cleanText(info.Version,40),checkedAt=await persistHealthCheck(req.params.serverId,'healthy'),providerLabel=registry.mediaProvider.label(secret.media_server_type); await query(`INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,'admin.server.connection_test','jellyfin_server',$2,$3::jsonb)`,[req.session.authUserId,req.params.serverId,JSON.stringify({ok:true,provider:secret.media_server_type,latencyMs,version:version||null,checkedAt})]); return res.redirect('/admin/servers?message='+encodeURIComponent(`Connection successful — ${serverName}${version?` · ${providerLabel} ${version}`:''} · ${latencyMs} ms.`)); }
-        catch(error){await persistHealthCheck(req.params.serverId,'offline').catch(()=>{});console.warn('Admin server connection test failed:',error.message);return res.redirect('/admin/servers?error='+encodeURIComponent(`Connection failed — ${safeAdminError(error)}`));}
+        catch(error){await persistHealthCheck(req.params.serverId,'offline').catch(soft('platform/admin-servers persistHealthCheck'));console.warn('Admin server connection test failed:',error.message);return res.redirect('/admin/servers?error='+encodeURIComponent(`Connection failed — ${safeAdminError(error)}`));}
     });
     router.post(`/admin/servers/${SERVER_ID_PARAM}`, async (req,res) => {
         if (!csrf.verify(req)) return res.status(403).send('Invalid or expired security token');

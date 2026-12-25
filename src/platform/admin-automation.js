@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express = require('express');
 const { query } = require('../db');
 const csrf = require('../auth/csrf');
@@ -107,7 +108,7 @@ const integrityGuidance=require('../automation/integrity-guidance');
 async function integrityCustomerNames(findings) {
     const ids = [...new Set(findings.map(item => String(item?.customerId || '')).filter(id => /^[0-9a-f-]{36}$/i.test(id)))];
     if (!ids.length) return new Map();
-    const result = await query(`SELECT c.id,COALESCE(NULLIF(c.display_name,''),NULLIF(c.email,''),'Customer') AS name,c.email FROM customers c WHERE c.id=ANY($1::uuid[])`, [ids]).catch(() => ({ rows: [] }));
+    const result = await query(`SELECT c.id,COALESCE(NULLIF(c.display_name,''),NULLIF(c.email,''),'Customer') AS name,c.email FROM customers c WHERE c.id=ANY($1::uuid[])`, [ids]).catch(soft('platform/admin-automation customers', () => ({ rows: [] })));
     return new Map(result.rows.map(row => [String(row.id), row]));
 }
 

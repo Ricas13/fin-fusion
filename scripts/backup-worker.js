@@ -199,8 +199,16 @@ async function runBackup(cfg) {
   }
 }
 
+// Scheduled backups and the ones taken before each update are kept by the same rules, counted separately so that a run of updates
+// can never push out the scheduled copies, or the other way round.
 async function applyRetention(cfg) {
-  const dir = path.resolve(process.env.BACKUP_DIR || '/backups');
+  const root = path.resolve(process.env.BACKUP_DIR || '/backups');
+  let deleted = 0;
+  for (const dir of [root, path.join(root, 'predeploy')]) deleted += (await retainIn(dir, cfg)).deleted;
+  return { deleted };
+}
+
+async function retainIn(dir, cfg) {
   if (!fs.existsSync(dir)) return { deleted: 0 };
   const files = fs.readdirSync(dir)
     .filter(name => /^captainfin-.*\.pgdump\.enc$/.test(name))
@@ -311,4 +319,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { dueFromRow };
+module.exports = { dueFromRow, applyRetention };

@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express=require('express');
 const providerSettings=require('../payments/provider-settings');
 const requestServiceSettings=require('../integrations/request-service-settings');
@@ -12,7 +13,7 @@ const {esc,layout}=require('./admin-html');
 
 function gate(req,res,next){return req.session?.authUserId&&req.session?.authRole==='admin'&&req.session?.adminId?next():res.redirect('/login?session=expired');}
 function noStore(_req,res,next){res.setHeader('Cache-Control','no-store, private, max-age=0');res.setHeader('Pragma','no-cache');next();}
-async function integrationState(){await Promise.all([runtimeSettings.ensureLoaded(),providerSettings.ensureLoaded(),requestServiceSettings.ensureLoaded()]);const [stripe,paypal,requests,email,notifications]=await Promise.all([providerSettings.status('stripe'),providerSettings.status('paypal'),requestServiceSettings.status(),emailSettings.status().catch(()=>({configured:false,enabled:false})),notificationSettings.status().catch(()=>({telegramEnabled:false,telegramConfigured:false,discordEnabled:false,discordConfigured:false}))]);return{stripe,paypal,requests,email,notifications};}
+async function integrationState(){await Promise.all([runtimeSettings.ensureLoaded(),providerSettings.ensureLoaded(),requestServiceSettings.ensureLoaded()]);const [stripe,paypal,requests,email,notifications]=await Promise.all([providerSettings.status('stripe'),providerSettings.status('paypal'),requestServiceSettings.status(),emailSettings.status().catch(soft('platform/admin-integrations-overview emailSettings.status', ()=>({configured:false,enabled:false}))),notificationSettings.status().catch(soft('platform/admin-integrations-overview notificationSettings.status', ()=>({telegramEnabled:false,telegramConfigured:false,discordEnabled:false,discordConfigured:false})))]);return{stripe,paypal,requests,email,notifications};}
 function providerReady(status){return Boolean(status?.credentialsConfigured&&status?.webhookConfigured);}
 function item(key,name,{enabled=false,configured=false,core=false,href,detail}){const issue=Boolean(enabled&&!configured);return{key,name,enabled:Boolean(enabled),configured:Boolean(configured),core,href,detail,issue};}
 function catalogue(state){const n=state.notifications||{};return[

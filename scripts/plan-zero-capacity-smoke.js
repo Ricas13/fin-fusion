@@ -82,7 +82,7 @@ assert(notificationSettings.includes('communityForLoad')&&notificationSettings.i
 assert(!inactivity.includes('free-places-digest')&&!inactivity.includes('free_places_digest'),'inactivity handling must never post Discord Free Server availability directly');
 
 // /account reuses assigned credentials and private Stremio URLs; media credentials are managed in My Access.
-assert(customerDashboard.includes("notificationSettings.status().catch(()=>({}))")&&customerDashboard.includes("discordInviteUrl:deliverySettings.discordInviteUrl||''")&&customerDashboard.includes('stremioMetadataAddonUrl:deliverySettings.stremioMetadataAddonUrl'),'both /account render paths must receive the shared Discord invite and the ready dashboard must receive the optional Stremio metadata addon');
+assert(customerDashboard.includes("notificationSettings.status().catch(soft(")&&customerDashboard.includes("discordInviteUrl:deliverySettings.discordInviteUrl||''")&&customerDashboard.includes('stremioMetadataAddonUrl:deliverySettings.stremioMetadataAddonUrl'),'both /account render paths must receive the shared Discord invite and the ready dashboard must receive the optional Stremio metadata addon');
 const freePlace=read('views/customer/_free-place.ejs');
 assert(onboarding.includes("isFreePlan&&(soldOut||")&&onboarding.includes("include('_free-place')"),'logged-in customers without active access must get the waiting list only for a Free Server plan');
 {

@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express=require('express');
 const {query}=require('../db');
 const csrf=require('../auth/csrf');
@@ -161,7 +162,7 @@ function resolvedDisclosure(allIncidents){const rows=allIncidents.filter(row=>ro
 
 async function page(req={query:{}}){
  await runtimeSettings.ensureLoaded();
- const previousSeen=(await readCursors.list(req.session?.authUserId).catch(()=>({}))).orders||null;
+ const previousSeen=(await readCursors.list(req.session?.authUserId).catch(soft('platform/admin-orders readCursors.list', ()=>({})))).orders||null;
  const selected=await ordersRange(req.query||{}),ctx=await commerceContext(selected.range),displayRange=selected.displayRange,filters=parsePurchaseFilters(req.query||{},ctx.range),previous=previousWindow(ctx.range);
  const [purchaseData,plans,breakdowns,overdue,previousOverdue,profit,previousProfit,issues,renewals,expires,allIncidents,policyData]=await Promise.all([
   purchases(filters),planOptions(),periodBreakdowns(ctx.range,ctx.reporting),overdueRevenue(ctx.range,ctx.reporting),overdueRevenueWindow(previous.start,previous.end,ctx.reporting),profitability.profitSummary(ctx.range.start,ctx.range.end,ctx.reporting),profitability.profitSummary(previous.start,previous.end,ctx.reporting),paymentIssues(),renewalRows(),expiryRows(),incidents.recent(250),commercialPolicies.accessData()

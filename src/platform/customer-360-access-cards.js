@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const policy=require('../jellyfin/policy');
 const {esc}=require('./admin-html');
 const provisioning=require('../jellyfin/resilient-provisioning');
@@ -310,7 +311,7 @@ async function accessLibrariesRequests(detail,token,options={}){
   const bundleRow=[entitlements.primary,entitlements.free].find(row=>row&&String(row.service_type_snapshot||row.service_type||'').toLowerCase()==='bundle')||null;
   let stremioOnly=null;
   if(!entitlements.primary&&!entitlements.free){
-    stremioOnly=await stremioEntitlementsSvc.entitledSubscription(customerId).catch(()=>null);
+    stremioOnly=await stremioEntitlementsSvc.entitledSubscription(customerId).catch(soft('platform/customer-360-access-cards stremioEntitlementsSvc.entitledSubscription', ()=>null));
   }
   if(bundleRow||stremioOnly){
     blocks.push({label:'Stremio delivery',html:await stremioLaneBlock(detail,token,{...options,currentPlan:options.currentPlan||bundleRow||stremioOnly})});
@@ -435,8 +436,8 @@ details.panel summary .cnt{margin-left:auto;color:var(--muted,#9aa7b5);font-weig
 async function render(detail,token,options={}){
   if(!detail?.customer?.id)return'';
   const operatorContext=require('./admin-customer-operator').context;
-  const ctx=await operatorContext(detail.customer.id,options.req).catch(()=>null);
-  const manualPayments=await billing.manualPayments(detail.customer.id).catch(()=>[]);
+  const ctx=await operatorContext(detail.customer.id,options.req).catch(soft('platform/customer-360-access-cards operatorContext', ()=>null));
+  const manualPayments=await billing.manualPayments(detail.customer.id).catch(soft('platform/customer-360-access-cards billing.manualPayments', ()=>[]));
   const withManual={...detail,manualPayments};
   const laneBlocks=await accessLibrariesRequests(detail,token,options).catch(error=>`<section class="section"><div class="notice error">Access, libraries &amp; requests could not be loaded. ${esc(String(error?.message||'Try again.').slice(0,200))}</div></section>`);
   return `${styles()}${controlGrid(detail,token,ctx,options.permanent)}${accessStatusSection(detail,token)}${laneBlocks}${billingSection(withManual,token)}${accountDetails(detail)}${provisioningHistory(detail)}${activitySection(detail)}`;

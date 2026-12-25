@@ -1,5 +1,6 @@
 'use strict';
 
+const { report } = require('./soft-failure');
 const express = require('express');
 const csrf = require('../auth/csrf');
 const { query } = require('../db');
@@ -58,7 +59,7 @@ function createAdminLanePolicyRouter() {
         try {
             await overrides.resetAllPolicyOverrides(req.params.customerId,accessLane,req.session.authUserId);
             await query(`INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,'admin.customer.lane_policy_override_reset_all','customer',$2,$3::jsonb)`, [req.session.authUserId,req.params.customerId,JSON.stringify({ accessLane })]);
-            try { await provisioning.reconcileCustomer(req.params.customerId); } catch (_) {}
+            try { await provisioning.reconcileCustomer(req.params.customerId); } catch (error) { report('platform/admin-lane-policy applying the reset policy', error); }
             return res.redirect(`/admin/users/${encodeURIComponent(req.params.customerId)}?tab=access&message=${encodeURIComponent(`${accessLane === 'free' ? 'Free' : 'Premium'} policy reset to plan.`)}`);
         } catch (error) {
             return res.redirect(`/admin/users/${encodeURIComponent(req.params.customerId)}?tab=access&error=${encodeURIComponent(error.message)}`);

@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const {query}=require('../db');
 const accessHolds=require('./access-holds');
 const subscriptionState=require('./subscription-state');
@@ -84,7 +85,7 @@ async function restoreReturningCustomer(customerId,{reconcile}={}){
           error:String(error?.message||error).slice(0,500)
         })
       ]
-    ).catch(()=>{});
+    ).catch(soft('entitlements/jellyfin-cleanup-return audit_log'));
     throw error;
   }
 
