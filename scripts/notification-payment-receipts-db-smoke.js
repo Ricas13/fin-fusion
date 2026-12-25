@@ -34,13 +34,14 @@ async function main() {
             ON CONFLICT(setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value,updated_at=NOW()
         `, [lifecycle.STATE_KEY, JSON.stringify({ cursor: start.toISOString(), servers: {} })]);
 
+        // Both happen a second before the scan. One in the same millisecond as the scan belongs to the next scan instead.
         const extensionAudit = (await query(`
-            INSERT INTO audit_log(action,entity_type,entity_id,metadata)
-            VALUES('payment.access_extension.activate','subscription',$1,$2::jsonb) RETURNING id
+            INSERT INTO audit_log(action,entity_type,entity_id,metadata,created_at)
+            VALUES('payment.access_extension.activate','subscription',$1,$2::jsonb,NOW()-INTERVAL '1 second') RETURNING id
         `, [plisioSub.id, JSON.stringify({ provider: 'plisio', providerSubscriptionId: plisioSub.provider_subscription_id })])).rows[0];
         await query(`
             INSERT INTO payment_events(provider,provider_event_id,event_type,payload,processed_at)
-            VALUES('paypal',$1,'PAYMENT.SALE.COMPLETED',$2::jsonb,NOW())
+            VALUES('paypal',$1,'PAYMENT.SALE.COMPLETED',$2::jsonb,NOW()-INTERVAL '1 second')
         `, [unique('evt'), JSON.stringify({ resource: { billing_agreement_id: paypalSub.provider_subscription_id } })]);
 
         const seen = [];
