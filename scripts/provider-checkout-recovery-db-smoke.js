@@ -120,6 +120,60 @@ function missingPayPalError(status = 404, message = 'The specified resource does
     return error;
 }
 
+// One-time PayPal orders the customer approved but nobody collected (tab closed, PayPal's notification missed).
+async function uncollectedPayPalPayments(server) {
+    const order = async (label, { ageMinutes = 10, holdOver = false } = {}) => {
+        const intent = await attachedIntent(`paypal order ${label}`, 'paypal', `ORDER${unique(label)}`, null, 'payment', server);
+        await query(`UPDATE billing_checkout_intents SET created_at=NOW()-make_interval(mins=>$2),
+            capacity_hold_until=CASE WHEN $3 THEN NOW()-INTERVAL '1 minute' ELSE capacity_hold_until END WHERE id=$1`, [intent.id, ageMinutes, holdOver]);
+        return intent;
+    };
+    const check = async (intent, status, extra = {}) => {
+        const calls = { captured: 0, activated: 0 };
+        const summary = await recovery.run({
+            limit: 5, checkoutIntentIds: [intent.id],
+            handlers: {
+                paypalPaymentOrder: async () => ({ id: intent.providerCheckoutId, status }),
+                paypalCapturePayment: async row => { calls.captured += 1; await intents.completeVerifiedProvider('paypal', row.provider_checkout_id, 'completed'); },
+                paypalActivatePayment: async row => { calls.activated += 1; await intents.completeVerifiedProvider('paypal', row.provider_checkout_id, 'completed'); },
+                markTerminal: async row => intents.completeVerifiedProvider(row.provider, row.provider_checkout_id, 'cancelled'),
+                ...extra
+            }
+        });
+        return { summary, calls, state: (await stateOf(intent.id)).state };
+    };
+
+    let r = await check(await order('approved'), 'APPROVED');
+    assert.strictEqual(r.calls.captured, 1, 'an approved payment nobody collected must be collected');
+    assert.strictEqual(r.summary.recovered, 1); assert.strictEqual(r.state, 'completed');
+
+    r = await check(await order('completed'), 'COMPLETED');
+    assert.strictEqual(r.calls.captured, 0); assert.strictEqual(r.calls.activated, 1, 'a payment already collected must give access');
+
+    r = await check(await order('fresh', { ageMinutes: 0 }), 'APPROVED');
+    assert.strictEqual(r.calls.captured, 0, 'the return page is given time to collect first');
+
+    r = await check(await order('unpaid'), 'PAYER_ACTION_REQUIRED');
+    assert.strictEqual(r.summary.waiting, 1, 'an unpaid order inside its hold may still be paid'); assert.strictEqual(r.state, 'open');
+
+    r = await check(await order('unpaid-old', { ageMinutes: 600, holdOver: true }), 'PAYER_ACTION_REQUIRED');
+    assert.strictEqual(r.summary.terminal, 1, 'an abandoned order must close by itself'); assert.strictEqual(r.state, 'cancelled');
+
+    r = await check(await order('approved-old', { ageMinutes: 5 * 24 * 60, holdOver: true }), 'APPROVED');
+    assert.strictEqual(r.calls.captured, 0, 'an approval from days ago must never be charged'); assert.strictEqual(r.state, 'cancelled');
+
+    const cancelled = await order('cancelled');
+    await query(`UPDATE billing_checkout_intents SET state='cancelled' WHERE id=$1`, [cancelled.id]);
+    r = await check(cancelled, 'APPROVED');
+    assert.strictEqual(r.summary.total, 0); assert.strictEqual(r.calls.captured, 0, 'a checkout the customer cancelled must never be charged');
+
+    r = await check(await order('declined'), 'APPROVED', { paypalCapturePayment: async () => { throw missingPayPalError(422, 'INSTRUMENT_DECLINED'); } });
+    assert.strictEqual(r.summary.terminal, 1); assert.strictEqual(r.state, 'cancelled', 'a declined payment must free the customer to pay another way');
+
+    r = await check(await order('outage'), 'APPROVED', { paypalCapturePayment: async () => { throw Object.assign(new Error('PayPal unavailable'), { status: 503, retryable: true }); } });
+    assert.strictEqual(r.summary.failed, 1); assert.strictEqual(r.state, 'open', 'an unknown outcome must be retried');
+}
+
 async function main() {
     const server = await ensurePremiumCapacity();
     const stripeOk = await attachedIntent('recovery stripe ok', 'stripe', `cs_test_${unique('ok')}`, `price_${unique('ok')}`, 'subscription', server);
@@ -259,6 +313,8 @@ async function main() {
     assert.strictEqual(recovery.paypalResourceNotFound(missingPayPalError(422)), true);
     assert.strictEqual(recovery.paypalResourceNotFound(missingPayPalError(422, 'Validation failed.')), false,
         'generic PayPal 422 must not be mistaken for resource absence');
+
+    await uncollectedPayPalPayments(server);
 
     // A checkout started before a different recurring agreement activated may settle late.
     // Preserve the existing access and create exactly one durable paid-but-unfulfilled incident.

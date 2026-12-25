@@ -388,6 +388,23 @@ elif [[ "$acceptance_rc" != 0 ]]; then
   fail 'production acceptance audit could not be completed'
 fi
 
+# Each release leaves a full image behind. Keep the running one, the one before it and the newest few for a quick step back, and
+# remove older CAPTAiNFiN releases only. Docker refuses to remove an image a container still uses, and nothing here may fail the
+# deployment that has just succeeded.
+prune_old_release_images() {
+  local keep="${CAPTAINFIN_KEEP_RELEASE_IMAGES:-3}" position=0 tag
+  [[ "$keep" =~ ^[0-9]+$ ]] || keep=3
+  while IFS= read -r tag; do
+    [[ "$tag" =~ ^[0-9a-f]{40}$ ]] || continue
+    position=$((position + 1))
+    (( position > keep )) || continue
+    [[ "$tag" != "$CAPTAINFIN_BUILD_SHA" && "$tag" != "$previous_deploy_sha" ]] || continue
+    if docker image rm "captainfin:$tag" >/dev/null 2>&1; then printf 'Removed old release image %s\n' "${tag:0:8}"; fi
+  done < <(docker image ls captainfin --format '{{.Tag}}' 2>/dev/null)
+}
+log 'Removing old release images'
+prune_old_release_images || true
+
 workers_stopped=0
 workers_recreated=0
 app_recreated=0

@@ -2,6 +2,9 @@
 
 const crypto = require('crypto');
 const { getPool, query, transaction } = require('../db');
+const { mapServers } = require('./server-concurrency');
+
+const RETENTION_INTERVAL_MS = 3600000;
 const { encryptString } = require('../crypto');
 const registry = require('./registry');
 const playbackAccounting = require('./playback-accounting');
@@ -776,7 +779,11 @@ async function evaluatePolicies(sessions, pollsReliable, cfg) {
     return summary;
 }
 
-async function retentionCleanup(cfg) {
+let retentionCheckedAt = 0;
+async function retentionCleanup(cfg, now = Date.now()) {
+    // Clearing out rows that are years old does not need doing on every poll.
+    if (now - retentionCheckedAt < RETENTION_INTERVAL_MS) return;
+    retentionCheckedAt = now;
     await query(`DELETE FROM playback_history WHERE COALESCE(ended_at,last_seen_at) < NOW() - ($1::int * INTERVAL '1 day')`, [cfg.historyRetentionDays]);
     await query(`DELETE FROM stream_policy_events WHERE created_at < NOW() - ($1::int * INTERVAL '1 day')`, [cfg.eventRetentionDays]);
 }
@@ -796,12 +803,13 @@ async function runActivityPolicyCycle() {
         const observed = [];
         const failures = [];
 
-        for (const [serverId, accounts] of accountsByServer) {
-            try {
-                observed.push(...await pollServer(serverId, accounts, entitlements, cfg));
-            } catch (error) {
-                failures.push({ serverId, error: error.message });
-            }
+        const polls = await mapServers(accountsByServer, async ([serverId, accounts]) => {
+            try { return { sessions: await pollServer(serverId, accounts, entitlements, cfg) }; }
+            catch (error) { return { failure: { serverId, error: error.message } }; }
+        });
+        for (const poll of polls) {
+            if (poll.failure) failures.push(poll.failure);
+            else observed.push(...poll.sessions);
         }
 
         const policy = await evaluatePolicies(observed, failures.length === 0, cfg);

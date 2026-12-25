@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const express = require('express');
 const { query } = require('../db');
 const operations = require('../platform/operations-settings');
@@ -317,7 +318,7 @@ function createStremioRuntimeRouter() {
         `INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata)
          VALUES(NULL,'stremio.managed_raw_file.redirected','stremio_entitlement',$1,$2::jsonb)`,
         [entitlement.id, JSON.stringify({ serverId: mapping.server_id, householdDecision: household.decision, compatibilityRoute: true })]
-      ).catch(() => {});
+      ).catch(soft('stremio/runtime audit_log'));
       return res.redirect(PLAYBACK_REDIRECT_STATUS, target);
     } catch (error) {
       console.error('Legacy managed Stremio raw-file redirect failed:', safeLogText(error?.message || error, 300));
@@ -340,7 +341,7 @@ function createStremioRuntimeRouter() {
         `INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata)
          VALUES(NULL,'stremio.external_playback.redirected','stremio_entitlement',$1,$2::jsonb)`,
         [entitlement.id, JSON.stringify({ sourceId: req.params.sourceId, householdDecision: household.decision, compatibilityRoute: true })]
-      ).catch(() => {});
+      ).catch(soft('stremio/runtime audit_log'));
       return res.redirect(PLAYBACK_REDIRECT_STATUS, target);
     } catch (error) {
       console.error('External Stremio compatibility redirect failed:', safeLogText(error?.message || error, 300));

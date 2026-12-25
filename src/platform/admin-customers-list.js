@@ -1,4 +1,5 @@
 'use strict';
+const { soft } = require('./soft-failure');
 const express=require('express');
 const {query}=require('../db');
 const {esc,layout}=require('./admin-html');
@@ -300,7 +301,7 @@ async function customerOverview(){
             (SELECT COUNT(*)::int FROM effective_customer_entitlements e JOIN plans p ON p.id=e.plan_id WHERE COALESCE(p.is_free_tier,FALSE)=TRUE OR COALESCE(p.price_minor,0)=0) free,
             (SELECT COUNT(*)::int FROM effective_customer_entitlements e JOIN plans p ON p.id=e.plan_id WHERE COALESCE(p.is_free_tier,FALSE)=FALSE AND COALESCE(p.price_minor,0)>0) paid,
             (SELECT COUNT(*)::int FROM customers c WHERE NOT EXISTS(SELECT 1 FROM subscriptions s WHERE s.customer_id=c.id)) no_plan
-        `).catch(()=>({rows:[{}]})),
+        `).catch(soft('platform/admin-customers-list customers', ()=>({rows:[{}]}))),
         query(`SELECT p.name name,COUNT(DISTINCT e.customer_id)::int count
                FROM effective_customer_entitlements e
                JOIN plans p ON p.id=e.plan_id
@@ -314,8 +315,8 @@ async function customerOverview(){
                     )
                  )
                GROUP BY p.id,p.name
-               ORDER BY count DESC,p.name`).catch(()=>({rows:[]})),
-        supportTickets.staffQueueSummary().catch(()=>({count:0}))
+               ORDER BY count DESC,p.name`).catch(soft('platform/admin-customers-list effective_customer_entitlements', ()=>({rows:[]}))),
+        supportTickets.staffQueueSummary().catch(soft('platform/admin-customers-list supportTickets.staffQueueSummary', ()=>({count:0})))
     ]);
     const s=summary.rows[0]||{};
     const presets={all:Number(s.total||0),attention:Number(s.attention||0),active:Number(s.ready_access||0),trials:Number(s.trials||0),free:Number(s.free||0),paid:Number(s.paid||0),no_plan:Number(s.no_plan||0)};
@@ -333,7 +334,7 @@ function tableToolbar(filters,sort,pageSize,total){
 async function listPage(req){
     const filters=parseFilters(req.query),page=Math.max(parseInt(req.query.page,10)||1,1),pageSize=[25,50,100].includes(parseInt(req.query.pageSize,10))?parseInt(req.query.pageSize,10):100;
     const requestedSort=req.query.sort?req.query:{sort:'recent',dir:'desc'},sort=customerFilters.normalizeCustomerSort(requestedSort);
-    const [options,result,overview,previousSeen]=await Promise.all([filterOptions(),customerFilters.listCustomers(filters,null,{page,pageSize,sort}),filters.service?Promise.resolve(null):customerOverview(),readCursors.list(req.session?.authUserId).then(seen=>seen.customers||null).catch(()=>null)]);
+    const [options,result,overview,previousSeen]=await Promise.all([filterOptions(),customerFilters.listCustomers(filters,null,{page,pageSize,sort}),filters.service?Promise.resolve(null):customerOverview(),readCursors.list(req.session?.authUserId).then(seen=>seen.customers||null).catch(soft('platform/admin-customers-list .then', ()=>null))]);
     const attentionView=filters.access==='attention';
     const rows=attentionView?result.rows.filter(operatorAttentionRow):result.rows,sortState=result.sort,context=serviceLabel(filters.service),active=filters.service==='jellyfin'?'jellyfin-customers':filters.service==='stremio'?'stremio-customers':'users',counts=overview?.presets||{};
     const headers=`<th><input type="checkbox" id="checkAllPage" aria-label="Select all customers on this page"></th>${sortHeader(filters,sortState,'Customer','name',pageSize)}${sortHeader(filters,sortState,'Plan','plan',pageSize)}${sortHeader(filters,sortState,'Access','access',pageSize)}<th>Jellyfin</th>${sortHeader(filters,sortState,'Server','server',pageSize)}${sortHeader(filters,sortState,'Renews / expires','expiring',pageSize)}${sortHeader(filters,sortState,'Last active','recent',pageSize)}<th>Action</th>`;

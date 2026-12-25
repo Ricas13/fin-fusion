@@ -3,6 +3,7 @@
 // High-impact customer operations requested by the operator-experience layer.
 // They are registered separately from the historical bulk handlers so each can
 // preserve its own idempotency and lifecycle safety rules.
+const { soft } = require('../platform/soft-failure');
 const {query,transaction}=require('../db');
 const bulkOperations=require('./bulk-operations');
 const planExpiry=require('../entitlements/plan-expiry');
@@ -150,7 +151,7 @@ bulkWorker.registerHandler('jellyfin_delete',async item=>{
 bulkWorker.registerHandler('migrate_server',async item=>{
   const actor=await actorFor(item),targetServerId=String(item.params?.serverId||'');
   if(!targetServerId)throw new Error('Target server is required');
-  const previous=await query(`SELECT id,status FROM customer_server_migrations WHERE customer_id=$1 AND target_server_id=$2 ORDER BY requested_at DESC NULLS LAST,created_at DESC NULLS LAST LIMIT 1`,[item.customer_id,targetServerId]).catch(()=>({rows:[]}));
+  const previous=await query(`SELECT id,status FROM customer_server_migrations WHERE customer_id=$1 AND target_server_id=$2 ORDER BY requested_at DESC NULLS LAST,created_at DESC NULLS LAST LIMIT 1`,[item.customer_id,targetServerId]).catch(soft('customers/operator-bulk-operations customer_server_migrations', ()=>({rows:[]})));
   const existing=previous.rows[0];
   if(existing?.status==='succeeded')return {migrationId:existing.id,status:'succeeded',reused:true};
   let migration;

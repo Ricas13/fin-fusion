@@ -18,7 +18,9 @@ When a session disappears from `/Sessions`, the existing `STREAM_POLICY_GRACE_SE
 
 ## Free Server watched minutes
 
-Free Server inactivity (`minimumPlaybackMinutes` inside the rolling window) is measured from the paused-aware observation ledger (`playback_history.observed_watch_seconds`), prorated to the part of each session inside the window. A session left open or paused does not earn watched minutes. The customer's Free Server card uses the same expression (`watchedSecondsInWindowSql` in `src/jellyfin/playback-accounting.js`), so the number shown is the number enforced.
+Free Server inactivity (`minimumPlaybackMinutes` in every `playbackWindowDays` period) is measured from the paused-aware observation ledger (`playback_history.observed_watch_seconds`), prorated to the part of each session inside the window. A session left open or paused does not earn watched minutes. The customer's Free Server card uses the same expression (`watchedSecondsInWindowSql` in `src/jellyfin/playback-accounting.js`), so the number shown is the number enforced.
+
+Periods are fixed and counted from the allocation start. They are not a rolling window and not anchored on the first play, because old history is pruned. A place is removed only when the last completed period plus the current one together hold less than the minimum, and never sooner than one full period after the first play. That total only grows within a period, so ageing playback cannot remove anyone, and meeting one period always leaves the whole next period to watch. The first-play rule applies only while there is no playback at all.
 
 Rows recorded before the ledger existed keep wall-clock time (capped at `STREAM_POLICY_UNREPORTED_CREDIT_MINUTES` when no progress was reported), so historical customers are never removed on missing evidence. The ledger is on by default; set `PLAYBACK_ACCOUNTING_SHADOW_ENABLED=false` to disable it, which returns enforcement to wall-clock time for new sessions.
 

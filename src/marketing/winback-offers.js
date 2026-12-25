@@ -25,7 +25,7 @@ async function discoverCandidates({limit=200}={}){
   const stripePaymentTypes=[...transactionClassifier.STRIPE_PAYMENT_CATEGORIES];
   const paypalPaymentTypes=[...transactionClassifier.PAYPAL_PAYMENT_CODES];
   const candidates=(await query(`
-    SELECT s.id subscription_id,s.customer_id,
+    SELECT s.id subscription_id,s.customer_id,s.billing_mode,
            COALESCE(s.service_type_snapshot,p.service_type,'jellyfin') service_type,
            s.updated_at terminal_at,
            (SELECT a.action FROM audit_log a
@@ -42,11 +42,14 @@ async function discoverCandidates({limit=200}={}){
       FROM subscriptions s
       JOIN plans p ON p.id=s.plan_id
       CROSS JOIN winback_runtime wr
-     WHERE s.billing_mode='subscription'
-       AND s.source IN ('stripe','paypal')
-       AND s.status IN ('cancelled','expired')
+     WHERE s.source IN ('stripe','paypal')
        AND s.current_period_end<=NOW()
-       AND s.updated_at>=wr.activated_at
+       AND (
+         (s.billing_mode='subscription' AND s.status IN ('cancelled','expired') AND s.updated_at>=wr.activated_at)
+         -- A one-time term that ran out by itself: not refunded, and not already followed by another purchase.
+         OR (s.billing_mode='payment' AND s.status='expired' AND s.current_period_end>=wr.one_time_activated_at
+             AND s.refund_terminated_at IS NULL AND s.superseded_by IS NULL)
+       )
        AND COALESCE(s.billing_interval_snapshot,p.billing_interval)<>'trial'
        AND COALESCE(
              CASE WHEN COALESCE(s.commercial_snapshot->>'grossDiscountedMinor','') ~ '^[0-9]+$' THEN (s.commercial_snapshot->>'grossDiscountedMinor')::integer END,
@@ -80,7 +83,7 @@ async function discoverCandidates({limit=200}={}){
   `,[safeLimit,stripePaymentTypes,paypalPaymentTypes,transactionClassifier.PAYPAL_SUCCESS_STATUS])).rows;
   let discovered=0;
   for(const row of candidates){
-    const reason=row.renewal_decision==='billing.renewal.stop'?'voluntary_cancel':(row.had_failed_renewal?'payment_failed':null);
+    const reason=row.billing_mode==='payment'?'term_ended':row.renewal_decision==='billing.renewal.stop'?'voluntary_cancel':(row.had_failed_renewal?'payment_failed':null);
     if(!reason)continue;
     const inserted=await query(`
       INSERT INTO winback_offers(customer_id,trigger_subscription_id,trigger_reason,service_type,terminal_at,eligible_at,next_attempt_at)

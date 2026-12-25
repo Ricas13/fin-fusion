@@ -60,7 +60,15 @@ async function main() {
   );
   breach.clearCache();
   const bestEffort = await breach.check(password, { mode: 'best_effort', fetcher: async () => { throw new Error('offline'); } });
-  assert.strictEqual(bestEffort.checked, false, 'best-effort mode may continue when explicitly configured');
+  assert.strictEqual(bestEffort.checked, false, 'an outage must not stop sign-ups in best-effort mode');
+  assert.strictEqual(bestEffort.pwned, false);
+  await assert.rejects(
+    () => breach.assertNotBreached('Password123', { mode: 'best_effort', fetcher: async () => { throw new Error('offline'); } }),
+    error => error?.code === 'PASSWORD_BREACHED',
+    'the most common passwords must still be refused during an outage'
+  );
+  assert.strictEqual(breach.mode({ NODE_ENV: 'production' }), 'best_effort', 'an outage at the breach service must not be able to stop sign-ups by default');
+  assert.strictEqual(breach.mode({ NODE_ENV: 'production', PASSWORD_BREACH_CHECK_MODE: 'required' }), 'required', 'an explicit operator choice must be kept');
 
   const root = path.resolve(__dirname, '..');
   const router = fs.readFileSync(path.join(root, 'src/platform/router.js'), 'utf8');
@@ -115,7 +123,7 @@ async function main() {
   assert.match(verifyEmail,/transaction\(async client=>[\s\S]*?accountTokenForUpdate\(client,rawToken,'email_verify'\)[\s\S]*?UPDATE app_users[\s\S]*?UPDATE account_tokens SET consumed_at=NOW\(\)/,'email verification must mutate the account and consume its token in one transaction');
   const resetSitePassword=customers.match(/async function resetSitePassword\(rawToken,newPassword\)[\s\S]*?return true\}\)\}/)?.[0]||'';
   assert.match(resetSitePassword,/transaction\(async client=>[\s\S]*?accountTokenForUpdate\(client,rawToken,'password_reset'\)[\s\S]*?UPDATE app_users SET password_hash[\s\S]*?UPDATE auth_sessions[\s\S]*?customer\.password\.reset[\s\S]*?UPDATE account_tokens SET consumed_at=NOW\(\)/,'password reset must keep password, session, audit and token consumption in one transaction');
-  assert(compose.includes('PASSWORD_BREACH_CHECK_MODE: ${PASSWORD_BREACH_CHECK_MODE:-required}'), 'production Compose should default breach screening to required');
+  assert(compose.includes('PASSWORD_BREACH_CHECK_MODE: ${PASSWORD_BREACH_CHECK_MODE:-best_effort}'), 'production Compose must keep breach screening on without letting its outage stop sign-ups');
 
   // Portal password/email changes are policy-intercepted before the legacy
   // customer-security handlers, while those original POST paths remain the

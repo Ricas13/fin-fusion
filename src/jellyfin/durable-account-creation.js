@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const crypto = require('crypto');
 const { query, transaction } = require('../db');
 const registry = require('./registry');
@@ -295,7 +296,7 @@ async function rollbackUnsafeRemote(intent, customerId, created, stage, original
     });
     await deleteIntent(intent.id);
   } catch (cleanupError) {
-    await setIntent(intent.id, { status: 'remote_created', remoteUserId: String(created.Id), lastError: cleanupError }).catch(() => {});
+    await setIntent(intent.id, { status: 'remote_created', remoteUserId: String(created.Id), lastError: cleanupError }).catch(soft('jellyfin/durable-account-creation setIntent'));
     throw cleanupError;
   }
 }
@@ -383,7 +384,7 @@ async function createJellyfinAccount(customerId, server, effective, options = {}
     // durable intent so a database/network recovery can attach it later
     // instead of creating a duplicate remote user. The placement lease is also
     // intentionally retained until success/expiry so capacity stays reserved.
-    await setIntent(intent.id, { status: 'remote_created', remoteUserId: String(created.Id), lastError: error }).catch(() => {});
+    await setIntent(intent.id, { status: 'remote_created', remoteUserId: String(created.Id), lastError: error }).catch(soft('jellyfin/durable-account-creation setIntent'));
     const wrapped = new Error('Jellyfin account was created safely but could not yet be persisted locally. Automatic reconciliation will retry without creating a duplicate remote user.');
     wrapped.code = 'JELLYFIN_ACCOUNT_PERSIST_RETRYABLE';
     wrapped.retryable = true;

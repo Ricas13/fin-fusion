@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express=require('express');
 const {query}=require('../db');
 const csrf=require('../auth/csrf');
@@ -68,7 +69,7 @@ function notificationsHero({email,delivery,recent,counts}){
 async function page(req){
  await runtimeSettings.ensureLoaded();
  const[events,email,delivery,recent,counts,telegramEndpoint,discordRedirectUri,discordRoleCatalogue]=await Promise.all([
-   rows(),emailSettings.status().catch(()=>({configured:false})),notificationSettings.status().catch(()=>({})),notificationOutbox.recent(80).catch(()=>[]),channelCounts().catch(()=>({telegram:0,discord:0})),operations.absoluteUrl(req,'/integrations/telegram/bot',{requireCanonical:false}),operations.absoluteUrl(req,'/account/communications/discord/callback',{requireCanonical:false}),discordRoles.roleCatalogue().catch(error=>({ready:false,reason:'discord_unavailable',error:discordRoles.compactError(error),roles:[],assignableRoles:[]}))
+   rows(),emailSettings.status().catch(soft('platform/admin-notification-preferences emailSettings.status', ()=>({configured:false}))),notificationSettings.status().catch(soft('platform/admin-notification-preferences notificationSettings.status', ()=>({}))),notificationOutbox.recent(80).catch(soft('platform/admin-notification-preferences notificationOutbox.recent', ()=>[])),channelCounts().catch(soft('platform/admin-notification-preferences channelCounts', ()=>({telegram:0,discord:0}))),operations.absoluteUrl(req,'/integrations/telegram/bot',{requireCanonical:false}),operations.absoluteUrl(req,'/account/communications/discord/callback',{requireCanonical:false}),discordRoles.roleCatalogue().catch(error=>({ready:false,reason:'discord_unavailable',error:discordRoles.compactError(error),roles:[],assignableRoles:[]}))
  ]);
  const groups=new Map();for(const row of events){const key=group(row.event_type);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row)}
  const failedRecent=recent.filter(row=>['failed','dead'].includes(row.status));

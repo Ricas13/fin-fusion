@@ -14,7 +14,7 @@
 <%
   function validDate(value){if(!value)return null;const date=new Date(value);return Number.isNaN(date.getTime())?null:date;}
   function formatDate(value){const date=validDate(value);return date?date.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}):'No expiry';}
-  function formatDateTime(value){const date=validDate(value);return date?date.toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):null;}
+  function formatDateTime(value){const date=validDate(value);return date?date.toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZoneName:'short'}):null;}
   function serviceType(subscription){const type=String(subscription?.service_type_snapshot||subscription?.service_type||'jellyfin').toLowerCase();return ['jellyfin','emby','stremio','bundle'].includes(type)?type:'jellyfin';}
   function subscriptionName(subscription){return subscription?.plan_name||subscription?.contract_plan_name||subscription?.name||subscription?.plan_code||subscription?.code||'Streaming access';}
   function subscriptionKind(subscription){if(subscription?.is_free_tier)return'Free Server';const type=serviceType(subscription);if(type==='emby')return'Emby Share';if(type==='stremio')return'Stremio';if(type==='bundle')return'Jellyfin + Stremio';return String(subscription?.billing_interval_snapshot||subscription?.billing_interval)==='trial'?'Jellyfin trial':'Premium Jellyfin';}
@@ -83,7 +83,7 @@
           <div><strong><%= freeHealth.tone==='good'?'Meeting usage rules':'Free Server usage rules' %></strong><small><%= freeHealth.rulesText %></small></div>
         </div>
         <div class="freeWatchProgress">
-          <% if(minimumMinutes>0){ %><div class="freeWatchRing" style="--watch-progress:<%= watchProgress %>%" aria-hidden="true"><span><%= watchedMinutes>=minimumMinutes?'✓':watchedMinutes %></span></div><div><strong><%= watchedMinutes %> / <%= minimumMinutes %> minutes</strong><small>Current <%= Number(freeHealth.playbackWindowDays)||7 %>-day window</small></div>
+          <% if(minimumMinutes>0){ %><div class="freeWatchRing" style="--watch-progress:<%= watchProgress %>%" aria-hidden="true"><span><%= watchedMinutes>=minimumMinutes?'✓':watchedMinutes %></span></div><div><strong><%= watchedMinutes %> / <%= minimumMinutes %> minutes</strong><small><% if(freeHealth.activated&&freeHealth.removalAt){ %><%= freeHealth.minimumMet?'Next period starts':'Watch by' %> <%= formatDateTime(freeHealth.removalAt) %><% } else { %>Current <%= Number(freeHealth.playbackWindowDays)||7 %>-day period<% } %></small></div>
           <% } else { %><div class="freeWatchRing" style="--watch-progress:100%" aria-hidden="true"><span>✓</span></div><div><strong><%= freeHealth.tone==='good'?'Within limits':'Needs attention' %></strong><small><% if(freeHealth.removalAt){ %>Next threshold <%= formatDateTime(freeHealth.removalAt) %><% } else { %>Activity policy status<% } %></small></div><% } %>
         </div>
       </section>

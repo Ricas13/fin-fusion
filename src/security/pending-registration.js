@@ -3,6 +3,7 @@ const crypto=require('crypto');
 const bcrypt=require('bcryptjs');
 const {query,transaction}=require('../db');
 const customers=require('../customers');
+const emailIdentity=require('./email-identity');
 const referrals=require('../referrals');
 const planCapacity=require('../entitlements/plan-capacity');
 const publicFreeCapacity=require('../entitlements/public-free-capacity');
@@ -110,8 +111,8 @@ async function begin({email,username,password,referralCode=null,communicationPre
     try{
         row=await transaction(async client=>{
             await serialize(client);
-            const banned=await client.query(`SELECT 1 FROM customer_bans WHERE revoked_at IS NULL AND blocks_registration=TRUE AND normalized_email=LOWER(BTRIM($1)) LIMIT 1`,[email]);
-            if(banned.rowCount)throw new Error('Registration is not available for this email address');
+            const banned=await emailIdentity.registrationBanned(email,(sql,params)=>client.query(sql,params));
+            if(banned)throw new Error('Registration is not available for this email address');
             const exists=await client.query(`SELECT 1 FROM app_users WHERE lower(COALESCE(email,''))=lower($1) OR lower(username)=lower($2) LIMIT 1`,[email,username]);
             if(exists.rowCount)throw new Error('An account already exists with that email or username');
             await assertNoUnclaimedJellyfinUsername(client,username);
@@ -165,8 +166,8 @@ async function consume(rawToken){
         const pending=found.rows[0],prefs=cleanCommunicationPreferences(pending.communication_preferences||{});
         let reservation=(await client.query(`SELECT id,plan_id,expires_at,consumed_at,released_at,customer_id,subscription_id,media_location,media_server_id FROM free_access_registration_reservations WHERE pending_registration_id=$1 FOR UPDATE`,[pending.id])).rows[0]||null;
         if(pending.free_access_requested&&(!reservation||reservation.consumed_at||reservation.released_at||new Date(reservation.expires_at).getTime()<=Date.now()))return terminalize(client,pending.id,'Your reserved Free Access place is no longer available. Please start Free Access signup again.');
-        const banned=await client.query(`SELECT 1 FROM customer_bans WHERE revoked_at IS NULL AND blocks_registration=TRUE AND normalized_email=LOWER(BTRIM($1)) LIMIT 1`,[pending.email]);
-        if(banned.rowCount)return terminalize(client,pending.id,'Registration is not available for this email address');
+        const banned=await emailIdentity.registrationBanned(pending.email,(sql,params)=>client.query(sql,params));
+        if(banned)return terminalize(client,pending.id,'Registration is not available for this email address');
         const exists=await client.query(`SELECT 1 FROM app_users WHERE lower(COALESCE(email,''))=lower($1) OR lower(username)=lower($2) LIMIT 1`,[pending.email,pending.username]);
         if(exists.rowCount)return terminalize(client,pending.id,'An account already exists with that email or username');
         try{await assertNoUnclaimedJellyfinUsername(client,pending.username);}catch(error){return terminalize(client,pending.id,error.message);}

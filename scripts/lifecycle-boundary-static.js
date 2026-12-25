@@ -63,9 +63,6 @@ for (const file of sourceFiles) {
 
     const insertsSubscription = statements.some(sql => /\bINSERT\s+INTO\s+subscriptions\b/i.test(sql));
     if (name === MANUAL_SUBSCRIPTION_OWNER) manualOwnerHasInsert = insertsSubscription;
-    if (name === 'src/subscriptions.js' && insertsSubscription) {
-        failures.push(`${name}: manual subscription INSERT must delegate to ${MANUAL_SUBSCRIPTION_OWNER}`);
-    }
 
     if (ENTITLEMENT_CONSUMERS.some(pattern => pattern.test(name)) && !RAW_READ_EXCEPTIONS.has(name)) {
         const rawRead = statements.some(sql => /\b(?:FROM|JOIN)\s+subscriptions\b/i.test(sql));
@@ -94,18 +91,8 @@ for (const highLevel of ['startFreeTrial', 'claimFreePlan', 'getProviderPlan', '
     }
 }
 
-const subscriptions = fs.readFileSync(path.join(SRC, 'subscriptions.js'), 'utf8');
-const subscriptionsCorePath = path.join(SRC, 'subscriptions-core.js');
-if (fs.existsSync(subscriptionsCorePath)) {
-    failures.push('src/subscriptions-core.js: retired historical subscriptions facade must stay removed');
-}
-for (const exported of ['getPlanByCode', 'createManualSubscription', 'applyProviderState']) {
-    if (!new RegExp(`\\b(?:async\\s+)?function\\s+${exported}\\b`).test(subscriptions)) {
-        failures.push(`src/subscriptions.js: canonical subscriptions service must own ${exported}`);
-    }
-}
-if (!subscriptions.includes("require('./entitlements/manual-subscriptions')")) {
-    failures.push('src/subscriptions.js: manual subscription creation must delegate to entitlement owner');
+for (const retired of ['subscriptions-core.js', 'subscriptions.js']) {
+    if (fs.existsSync(path.join(SRC, retired))) failures.push(`src/${retired}: unused subscriptions facade must stay removed; manual subscriptions belong to ${MANUAL_SUBSCRIPTION_OWNER}`);
 }
 
 const migrationDir = path.join(ROOT, 'db', 'migrations');

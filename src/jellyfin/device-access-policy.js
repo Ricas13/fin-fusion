@@ -1,6 +1,8 @@
 'use strict';
 
+const { report } = require('../platform/soft-failure');
 const { query, transaction } = require('../db');
+const { mapServers } = require('./server-concurrency');
 const registry = require('./registry');
 const activity = require('./activity');
 const mediaPlanPolicy = require('./media-plan-policy-settings');
@@ -244,7 +246,7 @@ async function stopUnauthorizedPlayback(account, sessions, allowedIds, cfg) {
           TimeoutMs: 8000
         }
       });
-    } catch (_) {}
+    } catch (error) { report('jellyfin/device-access-policy on-screen notice', error); }
     try {
       await registry.request(account.server_id, `/Sessions/${encodeURIComponent(session.sessionId)}/Playing/Stop`, { method: 'POST', timeoutMs: 5000 });
       stopped += 1;
@@ -357,15 +359,15 @@ async function runDeviceAccessPolicyCycle({ failedServerIds = [] } = {}) {
   }
 
   const summary = { accounts: accounts.length, registered: 0, enforced: 0, released: 0, stopped: 0, failed: 0, safetySkipped: 0 };
-  for (const [serverId, rows] of byServer) {
-    if (failed.has(serverId)) { summary.safetySkipped += rows.length; continue; }
+  await mapServers(byServer, async ([serverId, rows]) => {
+    if (failed.has(serverId)) { summary.safetySkipped += rows.length; return; }
     let sessions;
     try {
       sessions = await registry.request(serverId, `/Sessions?activeWithinSeconds=${SESSION_WINDOW_SECONDS}`, { timeoutMs: 7000 });
       if (!Array.isArray(sessions)) throw new Error('Unexpected sessions response');
     } catch (_) {
       summary.safetySkipped += rows.length;
-      continue;
+      return;
     }
     for (const account of rows) {
       const outcome = await reconcileAccount(account, sessions, cfg);
@@ -375,7 +377,7 @@ async function runDeviceAccessPolicyCycle({ failedServerIds = [] } = {}) {
       summary.stopped += Number(outcome.stopped || 0);
       if (outcome.error) summary.failed += 1;
     }
-  }
+  });
   return { mode: cfg.effectiveMode, ...summary };
 }
 

@@ -35,14 +35,14 @@ function providerIdFor(source, label) {
     return `${source}-${token}`;
 }
 
-async function subscription({ label, source, billingMode, status = 'active', endOffset, providerId = true }) {
+async function subscription({ label, source, billingMode, status = 'active', endOffset, providerId = true, reference = null }) {
     const customer = (await query(`INSERT INTO customers(display_name,email) VALUES($1,$2) RETURNING id`, [`Expiry ${label}`, `${unique(label)}@example.invalid`])).rows[0];
     created.customers.push(customer.id);
     const planId = await plan(label);
     const sub = (await query(`
         INSERT INTO subscriptions(customer_id,plan_id,status,source,billing_mode,starts_at,current_period_end,provider_subscription_id,service_type_snapshot)
         VALUES($1,$2,$3,$4,$5,NOW()-INTERVAL '40 days',NOW()+($6)::interval,$7,'jellyfin') RETURNING id
-    `, [customer.id, planId, status, source, billingMode, endOffset, providerId ? providerIdFor(source, label) : null])).rows[0];
+    `, [customer.id, planId, status, source, billingMode, endOffset, providerId ? (reference || providerIdFor(source, label)) : null])).rows[0];
     created.subs.push(sub.id);
     return sub.id;
 }
@@ -103,6 +103,10 @@ runDbSmoke('recurring expiry live subscriptions DB smoke', async () => {
         const paygOver = await subscription({ label: 'payg-over', source: 'plisio', billingMode: 'payment', endOffset: '-3 days' });
         const manual = await subscription({ label: 'manual', source: 'admin_grant', billingMode: 'payment', endOffset: '20 days', providerId: false });
 
+        // One-time card/PayPal terms: a customer who pays term by term gets the same 24h as an auto-renewing one.
+        const oneTimeLate = await subscription({ label: 'one-time-late', source: 'stripe', billingMode: 'payment', endOffset: '-3 hours', reference: unique('pi_late') });
+        const oneTimeOver = await subscription({ label: 'one-time-over', source: 'stripe', billingMode: 'payment', endOffset: '-30 hours', reference: unique('pi_over') });
+
         const advanced = new Set([renewed, renewedPaypal]);
         const unreachable = new Set([outageShort, outageLong]);
         const recorded = [];
@@ -143,6 +147,8 @@ runDbSmoke('recurring expiry live subscriptions DB smoke', async () => {
         assert.strictEqual(recorded[0][0].kind, 'failed_renewal');
         assert.strictEqual(recorded[0][0].metadata.reason, 'expiry_provider_verification_exhausted');
         assert.strictEqual(await statusOf(paygOver), 'expired', 'a pay-as-you-go term that ran out ends as before');
+        assert.strictEqual(await statusOf(oneTimeLate), 'active', 'a one-time term keeps its account while the customer may still pay again');
+        assert.strictEqual(await statusOf(oneTimeOver), 'expired', 'a one-time term ends once its grace is over');
 
     } finally {
         try {

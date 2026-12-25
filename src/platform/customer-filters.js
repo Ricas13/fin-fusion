@@ -80,7 +80,11 @@ function baseJoins() {
         LEFT JOIN LATERAL (
             SELECT selected.*
             FROM (
-                SELECT s.*,TRUE AS is_current,e.access_expires_at,COALESCE(e.blocked,FALSE) AS blocked
+                SELECT s.*,TRUE AS is_current,
+                       -- The date the customer paid until, not the renewal grace added on top of it.
+                       CASE WHEN e.access_expires_at='infinity'::timestamptz THEN e.access_expires_at
+                            ELSE s.current_period_end+make_interval(days=>COALESCE(s.service_extension_days,0)) END AS access_expires_at,
+                       COALESCE(e.blocked,FALSE) AS blocked
                 FROM effective_customer_entitlements e
                 JOIN subscriptions s ON s.id=e.subscription_id
                 WHERE e.customer_id=c.id

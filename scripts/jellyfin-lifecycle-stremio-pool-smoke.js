@@ -26,7 +26,7 @@ const external=read('src/stremio/external-direct-runtime.js');
 const entitlements=read('src/stremio/entitlements.js');
 const admin=read('src/platform/admin-stremio-sources.js');
 
-assert(policy.includes("const DEFAULTS = Object.freeze({ enabled: true, dryRun: false });"),'global lifecycle settings must contain execution mode only');
+assert(policy.includes("const DEFAULTS = Object.freeze({ enabled: true, dryRun: false, reclaimCooldownDays: 7 });"),'global lifecycle settings must contain execution mode and the return wait only; playback thresholds belong to the plan');
 for(const retired of ['freeDeleteAfterDisableDays','trialDeleteAfterDisableDays','paidDeleteAfterDisableDays'])assert(!policy.includes(retired),`retired disable lifecycle setting must stay removed: ${retired}`);
 assert(!policy.includes('function deleteDays')&&!policy.includes('function planOverride'),'global lifecycle policy must not expose retired post-disable compatibility helpers');
 assert(!fs.existsSync(path.join(root,'src/entitlements/plan-lifecycle-policy.js')),'dead plan-level inactivity policy code must stay removed');

@@ -1,5 +1,6 @@
 'use strict';
 
+const { report } = require('../platform/soft-failure');
 const { query } = require('../db');
 const { decryptString } = require('../crypto');
 const modules = require('../modules/registry');
@@ -130,7 +131,7 @@ async function stopDeniedSession(candidate, household, cfg) {
           TimeoutMs: 8000
         }
       });
-    } catch (_) {}
+    } catch (error) { report('jellyfin/household-network-policy on-screen notice', error); }
     await registry.request(
       candidate.server_id,
       `/Sessions/${encodeURIComponent(candidate.jellyfin_session_id)}/Playing/Stop`,

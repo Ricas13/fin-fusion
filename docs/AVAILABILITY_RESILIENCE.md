@@ -31,8 +31,9 @@ It performs conservative recovery:
 3. If `/health/ready` fails but PostgreSQL is healthy, recycle the web app after a bounded threshold/cooldown.
 4. If PostgreSQL is stopped/exited, start the existing database container/volume, wait for health, then recycle the web connection pool.
 5. If PostgreSQL is **running but unhealthy**, do **not** blindly restart it. Preserve the failure state for diagnosis rather than risk a destructive DB restart loop.
-6. If the backup worker is unhealthy during a storefront readiness incident, stop the backup worker first. Backups are important, but they are not allowed to consume the live portal's availability budget.
+6. If the backup worker is unhealthy during a storefront readiness incident, stop the backup worker first. Backups are important, but they are not allowed to consume the live portal's availability budget. They are started again once the portal has been healthy for 30 minutes (`WATCHDOG_BACKUP_RESUME_SECONDS`).
 7. Every automatic web restart is protected by a cooldown to prevent restart storms.
+8. The owner is messaged through the channels set up in the admin area, once per problem and again when the site is back. What cannot be sent while the database is down is kept and sent on recovery. A host that is completely down cannot send anything; that still needs Layer 6.
 
 Install the watchdog on a systemd host:
 

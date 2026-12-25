@@ -1,5 +1,6 @@
 'use strict';
 
+const { report } = require('../platform/soft-failure');
 const { getPool, query } = require('../db');
 const registry = require('./registry');
 const legacyActivity = require('./activity');
@@ -256,7 +257,7 @@ async function stopOverflowSession(row, streamCount, streamLimit, cfg) {
             }
         });
         noticeAccepted = true;
-    } catch (_) {}
+    } catch (error) { report('jellyfin/lane-stream-policy on-screen notice', error); }
 
     let directStopError = null;
     try {

@@ -39,12 +39,12 @@ const policy={firstPlaybackGraceDays:3,playbackWindowDays:7,minimumPlaybackMinut
 const noPlayback=inactivityModule.assessUsage({allocation_start_at:new Date(allocation),playback_seconds:0},policy,allocation+4*day);
 expect(noPlayback.firstPlaybackEligible===true&&noPlayback.usageEligible===false,'Rule 1 must remove an allocation that misses its first-play grace.');
 const onTime=inactivityModule.assessUsage({allocation_start_at:new Date(allocation),first_playback_at:new Date(allocation+day),last_playback_at:new Date(allocation+day),playback_seconds:29*60},policy,allocation+9*day);
-expect(onTime.firstPlaybackEligible===false&&onTime.usageEligible===true,'Rule 2 must apply only after an on-time first play and one full rolling window.');
+expect(onTime.firstPlaybackEligible===false&&onTime.usageEligible===true,'Rule 2 must apply only after a first play and one full period.');
 const late=inactivityModule.assessUsage({allocation_start_at:new Date(allocation),first_playback_at:new Date(allocation+4*day),last_playback_at:new Date(allocation+4*day),playback_seconds:60*60},policy,allocation+10*day);
-expect(late.firstPlaybackOnTime===false&&late.firstPlaybackEligible===true&&late.usageEligible===false,'Late playback must not retroactively activate an allocation that already missed its first-play deadline.');
+expect(late.firstPlaybackEligible===false&&late.usageEligible===false,'Someone who started late but is watching must not be removed for never playing.');
 const oldPlayback=inactivityModule.assessUsage({allocation_start_at:new Date(allocation),first_playback_at:new Date(allocation-day),last_playback_at:new Date(allocation-day),playback_seconds:60*60},policy,allocation+4*day);
 expect(oldPlayback.hasPlayback===false&&oldPlayback.firstPlaybackEligible===true,'Playback before the allocation boundary must not satisfy a newly added Free allocation.');
-expect(inactivity.includes("WHERE ph.started_at>=allocation.allocation_start_at")&&inactivity.includes("watchedSecondsInWindowSql('ph',\"NOW()-(COALESCE(fa.plan_free_playback_window_days,js.free_playback_window_days,7)||' days')::interval")&&source('src/jellyfin/playback-accounting.js').includes('GREATEST(${alias}.started_at,${windowStartSql})'),'Free playback must start inside the current allocation while still counting exact overlap at the rolling-window boundary.');
+expect(inactivity.includes("WHERE ph.started_at>=allocation.allocation_start_at")&&inactivity.includes("watchedSecondsInWindowSql('ph','usage_period.counted_from')")&&source('src/jellyfin/playback-accounting.js').includes('GREATEST(${alias}.started_at,${windowStartSql})'),'Free playback must start inside the current allocation while still counting exact overlap at the period boundary.');
 expect(trust.includes('successMs < attemptMs')&&trust.includes("reason = 'last_poll_failed'"),'A newer failed poll must not be hidden by an older success.');
 expect(trust.includes('cfg.pollSeconds + cfg.slackSeconds'),'Server trust must expire at poll interval plus slack.');
 expect(worker.includes("STREAM_POLICY_POLL_SECONDS || 20")&&worker.includes('Math.max(15'),'Playback poll default must be 20s with a 15s floor.');

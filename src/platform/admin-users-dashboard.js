@@ -63,7 +63,7 @@ async function expiryDistribution() {
         FROM subscriptions WHERE status IN('active','trialing') AND current_period_end>NOW() AND current_period_end<=NOW()+INTERVAL '90 days'
         GROUP BY 1 ORDER BY 1
     `);
-    return result.rows.map(row => ({ label: new Date(row.bucket).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }), count: row.n }));
+    return result.rows.map(row => ({ label: new Date(row.bucket).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }), count: row.n }));
 }
 
 async function lifecycleFunnel() {

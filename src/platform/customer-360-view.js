@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const accessCards=require('./customer-360-access-cards');
 const compact=require('./customer-360-compact');
 const primaryActions=require('./admin-customer-primary-actions');
@@ -99,7 +100,7 @@ async function body(detail,token,options={}){
   const safe=customerFacingDetail(detail);
   const heroSummary=mockHero(safe,token,options.permanent);
   const navBar=nav(safe.customer.id,token,safe.customer.app_user_id);
-  const actions=await primaryActions.panel(safe,token,options.req,options.permanent).catch(()=> '');
+  const actions=await primaryActions.panel(safe,token,options.req,options.permanent).catch(soft('platform/customer-360-view primaryActions.panel', ()=> ''));
   const main=await compact.render(safe,token,options);
   return `${heroSummary}<div class="customerLegacyNav">${navBar}</div>${actions}${main}`;
 }

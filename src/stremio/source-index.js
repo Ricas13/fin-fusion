@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const crypto=require('crypto');
 const {query,transaction}=require('../db');
 const client=require('./source-client');
@@ -133,18 +134,18 @@ async function indexSourceUnlocked(sourceId,{forceFull=false}={}){
   }catch(error){
     const auth=error?.code==='STREMIO_SOURCE_AUTH';
     await transaction(async db=>{
-      if(mode==='full')await db.query('DELETE FROM stremio_source_media_index_build WHERE source_id=$1 AND generation=$2',[sourceId,generation]).catch(()=>{});
+      if(mode==='full')await db.query('DELETE FROM stremio_source_media_index_build WHERE source_id=$1 AND generation=$2',[sourceId,generation]).catch(soft('stremio/source-index stremio_source_media_index_build'));
       await db.query(`UPDATE stremio_source_index_state
         SET status=CASE WHEN status='queued' THEN 'queued' ELSE 'failed' END,
             last_error=$2,
             next_incremental_at=CASE WHEN status='queued' THEN NOW() ELSE NOW()+INTERVAL '3 hours' END,
             updated_at=NOW()
-        WHERE source_id=$1`,[sourceId,String(error.message||error).slice(0,1500)]).catch(()=>{});
+        WHERE source_id=$1`,[sourceId,String(error.message||error).slice(0,1500)]).catch(soft('stremio/source-index stremio_source_index_state'));
       // A refresh/index transport failure must not disable a source whose
       // existing credential and last completed serving snapshot are still usable.
       // Only an actual upstream authentication failure changes auth authority.
-      await db.query(`UPDATE stremio_sources SET auth_state=CASE WHEN $2 THEN 'reconnect_required' ELSE auth_state END,last_auth_check_at=NOW(),last_error=$3,updated_at=NOW() WHERE id=$1`,[sourceId,auth,String(error.message||error).slice(0,1000)]).catch(()=>{});
-    }).catch(()=>{});
+      await db.query(`UPDATE stremio_sources SET auth_state=CASE WHEN $2 THEN 'reconnect_required' ELSE auth_state END,last_auth_check_at=NOW(),last_error=$3,updated_at=NOW() WHERE id=$1`,[sourceId,auth,String(error.message||error).slice(0,1000)]).catch(soft('stremio/source-index stremio_sources'));
+    }).catch(soft('stremio/source-index stremio_source_media_index_build'));
     throw error;
   }
 }

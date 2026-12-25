@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const {query,transaction}=require('../db');
 const providerOps=require('./provider-operations');
 const billingControl=require('./billing-control');
@@ -173,7 +174,7 @@ async function terminateRecurringNow(row,{actorUserId=null,reason='',idempotency
         request:{subscriptionId:current.id,providerSubscriptionId:current.provider_subscription_id,serviceType:serviceType(current),reason:note}
     });
     try{return await continueRecurringOperation(op,current,{adapter,actorUserId,reason:note,recovered:false});}
-    catch(error){await providerOps.recordError(op.id,error).catch(()=>{});throw error;}
+    catch(error){await providerOps.recordError(op.id,error).catch(soft('payments/subscription-termination providerOps.recordError'));throw error;}
 }
 
 async function recoverProviderOperation(op,{adapter=null}={}){

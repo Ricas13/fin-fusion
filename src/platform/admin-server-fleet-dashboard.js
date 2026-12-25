@@ -59,7 +59,7 @@ function freeInactivityPolicy(server) {
 function freeInactivitySummary(server) {
     const policy = freeInactivityPolicy(server);
     if (!policy) return '';
-    return `<small class="serverFreePolicy"><strong>Free inactivity:</strong> first playback within ${esc(policy.firstPlaybackGraceDays)}d · ${esc(policy.minimumPlaybackMinutes)} min / rolling ${esc(policy.playbackWindowDays)}d</small>`;
+    return `<small class="serverFreePolicy"><strong>Free inactivity:</strong> first playback within ${esc(policy.firstPlaybackGraceDays)}d · ${esc(policy.minimumPlaybackMinutes)} min / every ${esc(policy.playbackWindowDays)}d</small>`;
 }
 
 async function dashboardRows() {

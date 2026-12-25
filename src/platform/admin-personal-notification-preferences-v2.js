@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express=require('express');
 const {query,transaction}=require('../db');
 const csrf=require('../auth/csrf');
@@ -27,8 +28,8 @@ async function data(req){
     query(`SELECT * FROM admin_communication_preferences WHERE admin_user_id=$1`,[req.session.authUserId]),
     query(`SELECT event_type,display_name,description,email_enabled,telegram_enabled,discord_enabled FROM notification_preferences WHERE event_scope IN ('admin','both') ORDER BY event_type`),
     query(`SELECT event_type,channel,enabled FROM admin_notification_preferences WHERE admin_user_id=$1`,[req.session.authUserId]),
-    emailSettings.status().catch(()=>({configured:false})),
-    notificationSettings.status().catch(()=>({})),
+    emailSettings.status().catch(soft('platform/admin-personal-notification-preferences-v2 emailSettings.status', ()=>({configured:false}))),
+    notificationSettings.status().catch(soft('platform/admin-personal-notification-preferences-v2 notificationSettings.status', ()=>({}))),
     operations.absoluteUrl(req,'/admin/profile/notifications/discord/callback',{requireCanonical:false})
   ]);
   const selected={};

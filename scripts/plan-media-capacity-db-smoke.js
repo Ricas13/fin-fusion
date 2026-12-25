@@ -270,13 +270,13 @@ const capacity = require('../src/entitlements/plan-capacity');
     const inactivity=require('../src/automation/customer-inactivity');
     const candidate=async()=> (await inactivity.candidates({enabled:true,dryRun:true},{customerId:planCustomer.id}))[0];
     let row=await candidate();
-    assert.equal(Number(row.playback_seconds),2400,'plan window must apply to filtering and duration calculation');
+    assert.equal(Number(row.playback_seconds),2460,'the 14-day plan period must count everything since day 0');
     assert.equal(row.eligible,false,'valid playback must prevent removal');
     for(const bad of [{playbackWindowDays:14},{...policy,firstPlaybackGraceDays:'oops'},{...policy,minimumPlaybackMinutes:'999999999999999999999'}]){
       await query("UPDATE plans SET inactivity_policy=jsonb_build_object('freeInactivity',$2::jsonb) WHERE id=$1",[freePlanId,JSON.stringify(bad)]);
       row=await candidate();
       assert.equal(row.plan_free_playback_window_days,null,'incomplete or invalid policy must fall back as a whole');
-      assert.equal(Number(row.playback_seconds),0,'SQL must use legacy seven-day window after fallback');
+      assert.equal(Number(row.playback_seconds),2400,'the legacy seven-day period must count only since day 7');
     }
     await query("UPDATE plans SET inactivity_policy=jsonb_build_object('freeInactivity',$2::jsonb) WHERE id=$1",[freePlanId,JSON.stringify(policy)]);
     await commands.updateMediaUserLimit({planId:freePlanId,mediaUserLimit:20});

@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const {query}=require('../db');
 const runtimeSettings=require('./runtime-settings');
 const providerSettings=require('../payments/provider-settings');
@@ -7,7 +8,7 @@ const requestServiceSettings=require('../integrations/request-service-settings')
 const emailSettings=require('../integrations/email-settings');
 
 async function setupReadiness(){
-  await Promise.all([runtimeSettings.ensureLoaded(),providerSettings.ensureLoaded(),requestServiceSettings.ensureLoaded().catch(()=>{})]);
+  await Promise.all([runtimeSettings.ensureLoaded(),providerSettings.ensureLoaded(),requestServiceSettings.ensureLoaded().catch(soft('platform/setup-readiness requestServiceSettings.ensureLoaded'))]);
   const[counts,directMappings,settings,activeDiscounts,stripeStatus,paypalStatus,requestStatus,emailStatus,automation]=await Promise.all([
     query(`SELECT
       (SELECT COUNT(*)::int FROM jellyfin_servers) servers,
@@ -21,7 +22,7 @@ async function setupReadiness(){
     query(`SELECT setting_key,setting_value FROM platform_settings WHERE setting_key IN('affiliate_program','installation')`),
     query(`SELECT COUNT(*)::int count FROM discount_codes WHERE active=TRUE`),
     providerSettings.status('stripe'),providerSettings.status('paypal'),
-    requestServiceSettings.status().catch(()=>({enabled:false,configured:false,baseUrl:''})),
+    requestServiceSettings.status().catch(soft('platform/setup-readiness requestServiceSettings.status', ()=>({enabled:false,configured:false,baseUrl:''}))),
     emailSettings.status(),
     query(`SELECT COUNT(*) FILTER(WHERE enabled=TRUE)::int enabled,COUNT(*) FILTER(WHERE last_error IS NOT NULL)::int errors,MAX(last_success_at)last_success FROM automation_job_state`)
   ]);

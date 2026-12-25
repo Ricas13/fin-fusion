@@ -53,7 +53,7 @@ function freeJellyfinPlan(plan){
 }
 function freeInactivityCard(_req,plan){
   if(!freeJellyfinPlan(plan))return'';
-  return `<section class="planConfigCard freeInactivityPlanCard" id="free-activity"><div class="planConfigHead"><div><h2>Free plan activity rules</h2><p>Inactivity thresholds are owned by the Free plan.</p></div><span class="pill">Plan-owned</span></div><div class="planConfigBody"><p>Edit the first-playback grace, rolling playback window and minimum playback minutes in this plan’s Availability settings. Existing server thresholds remain in use until a complete plan policy is saved. The global automation enabled/dry-run switch and playback safety checks still apply.</p><a class="button secondary" href="/admin/plans/${esc(plan.id)}/edit#availability">Edit Free plan rules</a></div></section>`;
+  return `<section class="planConfigCard freeInactivityPlanCard" id="free-activity"><div class="planConfigHead"><div><h2>Free plan activity rules</h2><p>Inactivity thresholds are owned by the Free plan.</p></div><span class="pill">Plan-owned</span></div><div class="planConfigBody"><p>Edit the first-playback grace, playback period and minimum playback minutes in this plan’s Availability settings. Existing server thresholds remain in use until a complete plan policy is saved. The global automation enabled/dry-run switch and playback safety checks still apply.</p><a class="button secondary" href="/admin/plans/${esc(plan.id)}/edit#availability">Edit Free plan rules</a></div></section>`;
 }
 function planCard(req, plan, { variant = 'jellyfin' } = {}) {
   const managed = plan.request_permissions !== null && plan.request_permissions !== undefined;

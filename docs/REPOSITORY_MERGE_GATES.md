@@ -12,6 +12,8 @@ Pull requests into `main` are intended to be mergeable only after the exact PR h
 
 All seven workflows must run on `pull_request`. A green run from an older PR head is not sufficient after new commits are pushed.
 
+Draft pull requests are not checked. GitHub cannot merge a draft, and marking it ready starts every workflow on that exact head. CI and Release Integrity are not repeated after the merge, because the pull request run already tested the merged result; both can be started by hand.
+
 The GitHub repository ruleset should require these checks and require the pull request branch to be up to date with `main` (or use merge queue) before merge. Any repository-owner bypass should be deliberately configured, limited, and used only for documented emergency recovery.
 
 `Merge Safety` must validate the exact PR head against the current base, prove the previous web runtime survives candidate migrations, boot the exact production image and pass candidate deployment verification before web cutover.

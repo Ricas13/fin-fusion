@@ -21,7 +21,13 @@ const REPEATABLE_COMPATIBILITY_MIGRATIONS = new Set([
   '20261128150000_independent_paid_extension_recovery.sql',
   '20261128153000_prepared_paid_value_transfer.sql',
   '20261128170000_retire_plisio_gateway.sql',
-  '20261211120000_recurring_renewal_grace.sql'
+  '20261211120000_recurring_renewal_grace.sql',
+  '20261225120000_one_time_payment_grace.sql',
+  '20261225121000_one_time_winback_offers.sql',
+  '20261225122000_free_server_waiting_list.sql',
+  '20261225123000_keep_watch_history.sql',
+  '20261225124000_watchdog_alerts.sql',
+  '20261225125000_remove_retired_paypal_history_job.sql'
 ]);
 
 // Database functions the application calls that only a repeatable migration

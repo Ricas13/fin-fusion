@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const {query}=require('../db');
 const forceAccess=require('./admin-customer-force-access');
 const {esc}=require('./admin-html');
@@ -16,7 +17,7 @@ async function grantablePlans(){
                               AND (effective_from IS NULL OR effective_from<=NOW())
                               AND (effective_until IS NULL OR effective_until>NOW())
                               AND audience IN ('direct','both') AND COALESCE(is_addon,FALSE)=FALSE
-                            ORDER BY sort_order,price_minor,name`).catch(()=>({rows:[]}));
+                            ORDER BY sort_order,price_minor,name`).catch(soft('platform/admin-customer-primary-actions plans', ()=>({rows:[]})));
   return result.rows;
 }
 
@@ -32,7 +33,7 @@ function removeAll(detail,token){const id=detail.customer.id;return `<details cl
 async function panel(detail,token,req,permanent){
   if(!detail?.customer?.id)return'';
   const id=detail.customer.id,c=detail.customer;
-  const [plans,advanced]=await Promise.all([grantablePlans(),forceAccess.panel(detail,token,req,permanent).catch(()=> '')]);
+  const [plans,advanced]=await Promise.all([grantablePlans(),forceAccess.panel(detail,token,req,permanent).catch(soft('platform/admin-customer-primary-actions forceAccess.panel', ()=> ''))]);
   const jellyfin=(detail.accounts||[]).filter(row=>String(row.account_purpose||'jellyfin')!=='stremio_internal'&&String(row.media_server_type||'jellyfin')!=='emby');
   const portal=c.app_user_id?`<form class="actionTileForm" method="post" action="/admin/users/${encodeURIComponent(id)}/impersonate" data-native-submit="true" data-customer-portal-action="1" data-customer-portal-primary="1">${csrfHidden(token)}<button class="actionTile" type="submit">${tileContent('portal','View portal','Open customer portal')}</button></form>`:`<div class="actionTile disabled" data-customer-portal-action="1" data-customer-portal-primary="1" aria-disabled="true">${tileContent('portal','View portal','Portal not enrolled')}</div>`;
   const portalRecovery=c.app_user_id?`<a class="actionTile" href="/admin/users/${encodeURIComponent(id)}/portal-credential-recovery">${tileContent('key','Recover portal account','Email, password or 2FA')}</a>`:`<div class="actionTile disabled" aria-disabled="true">${tileContent('key','Recover portal account','Portal not enrolled')}</div>`;

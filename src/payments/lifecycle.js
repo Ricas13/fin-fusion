@@ -10,6 +10,8 @@ const customerServerChoice = require('../jellyfin/customer-server-choice');
 const inactivityHolds = require('../entitlements/inactivity-hold-reconciliation');
 const planExpiry = require('../entitlements/plan-expiry');
 const commerce = require('./commerce-control');
+const freeReclaim = require('../entitlements/free-reclaim');
+const freeWaitlist = require('../entitlements/free-waitlist');
 const stremio = require('../stremio/foundation');
 const provisioning = require('../jellyfin/resilient-provisioning');
 const mediaReconciliation = require('../jellyfin/media-service-reconciliation');
@@ -668,8 +670,10 @@ async function rollbackUnprovisionedFreeClaim(customerId,subscriptionId,{reserva
     }
 }
 
-async function claimFreePlan(customerId, planCode, { automatic = false, reservationId = null, mediaLocation = null } = {}) {
+async function claimFreePlan(customerId, planCode, { automatic = false, reservationId = null, mediaLocation = null, waitlist = false } = {}) {
     if(!automatic)await commerce.assertOpen();
+    // Repeatedly unused places carry a short wait. Never for a paying customer moving down, or a place already promised.
+    if(!automatic&&!reservationId)await freeReclaim.assertAllowed(customerId);
     const plan = reservationId ? await reservedFreePlan(reservationId) : await assertDirectPlan(planCode, { free: true });
     if(!plan)throw new Error('Your Free Access hold has expired.');
     if(plan.is_addon)throw new Error('Free primary access cannot be claimed from an add-on product.');
@@ -679,7 +683,7 @@ async function claimFreePlan(customerId, planCode, { automatic = false, reservat
     // Preserve the reserved location and validate the committed server below.
     const preferredLocation = reservationId
         ? requestedLocation
-        : automatic && !requestedLocation
+        : (automatic || waitlist) && !requestedLocation
             ? null
             : await customerServerChoice.resolveAcquisitionLocation(plan, requestedLocation, { requireSelection: true });
     const policy = await trialPolicy();
@@ -710,14 +714,14 @@ async function claimFreePlan(customerId, planCode, { automatic = false, reservat
             // Legacy reservations without a server, or a genuinely unavailable
             // reserved server, may use an alternative eligible vacancy. Never
             // bypass disabled, drained or unhealthy server checks.
-            if(!selectedServer)selectedServer=await customerServerChoice.selectServerForLocationLocked(plan,preferredLocation,{db:(sql,params)=>client.query(sql,params),requireSelection:!automatic&&!reservationId});
+            if(!selectedServer)selectedServer=await customerServerChoice.selectServerForLocationLocked(plan,preferredLocation,{db:(sql,params)=>client.query(sql,params),requireSelection:!automatic&&!reservationId&&!waitlist});
         }
         const selectedLocation=selectedServer?.selected_location||preferredLocation||null;
         const startsAt=new Date(),endsAt=permanentEnd();
         const row=await client.query(`INSERT INTO subscriptions(customer_id,plan_id,status,source,starts_at,current_period_end,media_location_preference,media_server_id,media_location_snapshot) VALUES($1,$2,'active','free_claim',$3,$4,$5,$6,$7) RETURNING *`,[customerId,plan.id,startsAt,endsAt,selectedLocation,selectedServer?.id||null,selectedLocation]);
         for(const old of liveFree)await state.markSuperseded(client,{subscriptionId:old.id,replacementId:row.rows[0].id,reason:automatic?'automatic_free_downgrade':'free_plan_change'});
         if(reservation)await client.query(`UPDATE free_access_registration_reservations SET consumed_at=NOW(),customer_id=$2,subscription_id=$3,media_location=COALESCE($4,media_location),media_server_id=COALESCE($5,media_server_id),updated_at=NOW() WHERE id=$1`,[reservation.id,customerId,row.rows[0].id,selectedLocation,selectedServer?.id||null]);
-        await client.query(`INSERT INTO audit_log(action,entity_type,entity_id,metadata) VALUES($1,'subscription',$2,$3::jsonb)`,[automatic?'subscription.free.auto_downgrade':'subscription.free.claim',row.rows[0].id,JSON.stringify({customerId,planCode:plan.code,startsAt,endsAt,freeMode:policy.freeMode,nonExpiring:true,parallelWithPaid:true,reservationId:reservation?.id||null,mediaLocation:selectedLocation||null,mediaServerId:selectedServer?.id||null})]);
+        await client.query(`INSERT INTO audit_log(action,entity_type,entity_id,metadata) VALUES($1,'subscription',$2,$3::jsonb)`,[automatic?'subscription.free.auto_downgrade':'subscription.free.claim',row.rows[0].id,JSON.stringify({customerId,planCode:plan.code,startsAt,endsAt,freeMode:policy.freeMode,nonExpiring:true,parallelWithPaid:true,fromWaitingList:waitlist,reservationId:reservation?.id||null,mediaLocation:selectedLocation||null,mediaServerId:selectedServer?.id||null})]);
         return row.rows[0];
     });
     await inactivityHolds.releaseObsoleteForCustomer(customerId);
@@ -741,6 +745,7 @@ async function claimFreePlan(customerId, planCode, { automatic = false, reservat
         failureMessage:'Free Access could not be activated because a Free Server account could not be created. No Free plan was retained.',
         failureCode:'FREE_CLAIM_PROVISIONING_FAILED'
     });
+    if(!waitlist)await freeWaitlist.close(customerId,'placed').catch(error=>console.error('Free Server waiting-list entry could not be closed.',{customerId,error:error.message}));
     return created;
 }
 

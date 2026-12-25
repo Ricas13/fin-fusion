@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express=require('express');
 const csrf=require('../auth/csrf');
 const operator=require('./admin-customer-operator');
@@ -19,7 +20,7 @@ async function panel(detail,token,req,permanent){
   if(!detail?.customer?.id)return'';
   const customerId=detail.customer.id;
   const emergency=breakGlassControls(customerId,token);
-  const ctx=await operator.context(customerId,req).catch(()=>null);
+  const ctx=await operator.context(customerId,req).catch(soft('platform/admin-customer-force-access operator.context', ()=>null));
   if(!ctx)return `${styles()}<section class="forceAccessBar breakGlassOnly"><div class="forceAccessCopy"><strong>Admin override</strong><span>Customer state could not be fully loaded. Emergency controls are still available.</span></div>${emergency}</section>`;
   const entitlement=ctx.entitlement;
   if(!entitlement||!['jellyfin','bundle'].includes(String(entitlement.serviceType||'jellyfin').toLowerCase())){

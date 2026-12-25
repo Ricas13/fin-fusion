@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express=require('express');
 const csrf=require('../auth/csrf');
 const routeRateLimit=require('../security/route-rate-limit');
@@ -28,7 +29,7 @@ async function notifyPreviousAddress({to,emailChanged,passwordChanged,twoFactorC
     const mail=await emailSettings.status();if(!mail.configured)return;
     await runtimeSettings.ensureLoaded();const site=runtimeSettings.siteName(),cfg=await operations.get().catch(()=>operations.DEFAULTS),base=String(cfg.publicBaseUrl||'').replace(/\/+$/,'');
     const changes=[emailChanged?'portal email':'',passwordChanged?'portal password':'',twoFactorCleared?'portal 2FA':''].filter(Boolean).join(', ');
-    await emailOutbox.enqueue({type:'admin_portal_credential_recovery',to,subject:`${site} account recovery performed`,text:`An administrator performed assisted account recovery for your ${site} portal account. Changed: ${changes}. All portal sessions were signed out. If you did not request this, contact support immediately.`,html:renderProfessionalEmail({subject:`${site} account recovery performed`,title:'Administrator-assisted account recovery',text:`An administrator changed ${changes} after an account-recovery request. All portal sessions were signed out. If you did not request this, contact support immediately.`,eventLabel:'Account recovery',tone:'warn',actionLabel:base?'Sign in to portal':'',actionUrl:base?`${base}/account/login`:'',siteName:site,publicBaseUrl:base}),dedupeKey:null});
+    await emailOutbox.enqueue({urgent:true,type:'admin_portal_credential_recovery',to,subject:`${site} account recovery performed`,text:`An administrator performed assisted account recovery for your ${site} portal account. Changed: ${changes}. All portal sessions were signed out. If you did not request this, contact support immediately.`,html:renderProfessionalEmail({subject:`${site} account recovery performed`,title:'Administrator-assisted account recovery',text:`An administrator changed ${changes} after an account-recovery request. All portal sessions were signed out. If you did not request this, contact support immediately.`,eventLabel:'Account recovery',tone:'warn',actionLabel:base?'Sign in to portal':'',actionUrl:base?`${base}/account/login`:'',siteName:site,publicBaseUrl:base}),dedupeKey:null});
   }catch(_){console.warn('Admin portal recovery notice failed');}
 }
 
@@ -69,7 +70,7 @@ function createAdminPortalCredentialRecoveryRouter(){
         reason,
         requestMeta:requestMeta(req)
       });
-      if(outcome.oldEmailVerified)notifyPreviousAddress({to:outcome.oldEmail,...outcome}).catch(()=>{});
+      if(outcome.oldEmailVerified)notifyPreviousAddress({to:outcome.oldEmail,...outcome}).catch(soft('platform/admin-portal-credential-recovery notifyPreviousAddress'));
       return res.redirect(back(req.params.customerId,`Portal recovery completed. ${outcome.revoked} portal session(s) revoked. Jellyfin/Overseerr credentials were not changed.`));
     }catch(error){return res.redirect(back(req.params.customerId,'',String(error.message||'Portal recovery failed.')));}
   });

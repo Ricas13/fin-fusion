@@ -10,18 +10,20 @@ function recurringProvider(row){return billingMode.isRecurring(row)}
 function audienceAllows(plan,channel){const audience=String(plan?.audience||'direct');if(channel==='customer')return DIRECT_AUDIENCES.has(audience);return false}
 function assertAudience(plan,channel){if(!audienceAllows(plan,channel))throw new Error('This plan is not available for direct customers.');return plan}
 
-// Renewal grace. A provider-managed auto-renewing subscription that is still 'active' keeps its access for a bounded window past
-// current_period_end, because the provider's renewal payment is recorded some minutes (occasionally hours) after the old term ends.
+// Renewal grace. A paid Stripe/PayPal term that is still 'active' keeps its access for a bounded window past current_period_end.
+//  - Auto-renewing: the provider's renewal payment is recorded some minutes (occasionally hours) after the old term ends.
+//  - One-time: customers who pay term by term often pay again a few hours late.
 // Without it the reconcile in that gap sees "no entitlement" and permanently deletes the customer's Jellyfin and request accounts,
-// wiping history, favourites and every signed-in device on each renewal. The grace never applies once the subscription is
-// cancelled, expired, past_due, set to end at period end, or carries a delinquency extension, so unpaid access still ends.
-const RENEWAL_GRACE_HOURS=24; // keep in step with db/migrations/20261211120000_recurring_renewal_grace.sql
+// wiping history, favourites and every signed-in device. The grace never applies once the term is cancelled, refunded, expired or
+// past_due, is an auto-renewing one set to end at period end, or carries a delinquency extension, so unpaid access still ends.
+const RENEWAL_GRACE_HOURS=24; // keep in step with db/migrations/20261225120000_one_time_payment_grace.sql
 function renewalGraceSql(alias='s',hours=RENEWAL_GRACE_HOURS){
  const safeHours=Math.trunc(Number(hours))||0;
  if(safeHours<=0)return "interval '0'";
- return `(CASE WHEN ${alias}.status='active' AND ${alias}.billing_mode='subscription' AND ${alias}.source IN ('stripe','paypal')
-   AND COALESCE(${alias}.provider_subscription_id,'')<>'' AND COALESCE(${alias}.cancel_at_period_end,FALSE)=FALSE
-   AND COALESCE(${alias}.service_extension_days,0)=0 THEN make_interval(hours=>${safeHours}) ELSE interval '0' END)`;
+ return `(CASE WHEN ${alias}.status='active' AND ${alias}.source IN ('stripe','paypal') AND COALESCE(${alias}.provider_subscription_id,'')<>''
+   AND COALESCE(${alias}.service_extension_days,0)=0
+   AND ((${alias}.billing_mode='subscription' AND COALESCE(${alias}.cancel_at_period_end,FALSE)=FALSE)
+        OR (${alias}.billing_mode='payment' AND ${alias}.refund_terminated_at IS NULL)) THEN make_interval(hours=>${safeHours}) ELSE interval '0' END)`;
 }
 const paidThroughSql=`(s.current_period_end+${renewalGraceSql('s')})`;
 

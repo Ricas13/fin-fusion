@@ -51,17 +51,16 @@ const stillInGrace = inactivity.assessUsage({
 }, policy, now);
 assert.equal(stillInGrace.firstPlaybackEligible, false, 'new allocations must receive the full first-play grace');
 
-// A late first playback must not retroactively satisfy Rule 1 just because the
-// worker did not run exactly at the deadline.
+// A late first playback means the place is in use. It is judged on watched
+// minutes a full period later, never removed for "no first playback".
 const lateFirstPlayback = inactivity.assessUsage({
     allocation_start_at: '2026-09-15T12:00:00.000Z',
     first_playback_at: '2026-09-18T12:00:01.000Z',
     last_playback_at: '2026-09-18T12:10:00.000Z',
     playback_seconds: 10 * 60
 }, policy, Date.parse('2026-09-18T12:10:01.000Z'));
-assert.equal(lateFirstPlayback.firstPlaybackEligible, true, 'first playback after the grace deadline must still fail Rule 1');
-assert.equal(lateFirstPlayback.firstPlaybackOnTime, false, 'late playback must not activate the allocation');
-assert.equal(lateFirstPlayback.usageEligible, false, 'Rule 2 must not replace a missed first-play deadline');
+assert.equal(lateFirstPlayback.firstPlaybackEligible, false, 'a late starter who is watching must not be removed under Rule 1');
+assert.equal(lateFirstPlayback.usageEligible, false, 'a late starter must get a full period before Rule 2');
 
 // Playback before the current allocation is irrelevant.
 const oldPlayback = inactivity.assessUsage({
@@ -74,14 +73,14 @@ assert.equal(oldPlayback.hasPlayback, false, 'playback before the current alloca
 assert.equal(oldPlayback.firstPlaybackEligible, true, 'old playback must not prevent first-play removal');
 
 // Rule 2: after activation, wait one full playback window, then require the
-// rolling minimum. There is no separate login/activity rule.
+// period minimum. There is no separate login/activity rule.
 const activatedRecently = inactivity.assessUsage({
     allocation_start_at: '2026-09-10T12:00:00.000Z',
     first_playback_at: '2026-09-12T12:00:00.000Z',
     last_playback_at: '2026-09-12T12:20:00.000Z',
     playback_seconds: 20 * 60
 }, policy, Date.parse('2026-09-18T11:59:00.000Z'));
-assert.equal(activatedRecently.usageEligible, false, 'activation must receive one complete rolling window before retention enforcement');
+assert.equal(activatedRecently.usageEligible, false, 'activation must receive one complete period before retention enforcement');
 
 const belowMinimum = inactivity.assessUsage({
     allocation_start_at: '2026-09-01T12:00:00.000Z',
@@ -90,7 +89,6 @@ const belowMinimum = inactivity.assessUsage({
     last_activity_at: '2026-09-18T11:59:00.000Z',
     playback_seconds: 29 * 60
 }, policy, Date.parse('2026-09-10T12:00:01.000Z'));
-assert.equal(belowMinimum.firstPlaybackOnTime, true, 'rolling-minimum fixture must first satisfy the first-play grace');
 assert.equal(belowMinimum.usageEligible, true, '29 minutes must fail after the full seven-day observation window');
 
 const minimumMet = inactivity.assessUsage({
@@ -99,7 +97,7 @@ const minimumMet = inactivity.assessUsage({
     last_playback_at: '2026-09-09T12:00:00.000Z',
     playback_seconds: 30 * 60
 }, policy, Date.parse('2026-09-10T12:00:01.000Z'));
-assert.equal(minimumMet.usageEligible, false, '30 minutes must satisfy the rolling requirement');
+assert.equal(minimumMet.usageEligible, false, '30 minutes must satisfy the requirement');
 
 // Free Plan settings are authoritative once configured, with a safe legacy
 // server fallback so an upgrade cannot silently change existing deadlines.
@@ -191,7 +189,9 @@ assert.match(base, /WHERE ph\.started_at>=allocation\.allocation_start_at/,'pre-
 const accountingSql = read('src/jellyfin/playback-accounting.js');
 assert.match(accountingSql, /LEAST\(COALESCE\(\$\{alias\}\.ended_at,\$\{alias\}\.last_seen_at\),NOW\(\)\)/, 'rolling playback must count exact overlap with the rolling window');
 assert.match(accountingSql, /GREATEST\(\$\{alias\}\.started_at,\$\{windowStartSql\}\)/, 'a session may only earn the part of itself inside the window');
-assert.match(base, /watchedSecondsInWindowSql\('ph',"NOW\(\)-\(COALESCE\(fa\.plan_free_playback_window_days,js\.free_playback_window_days,7\)/, 'enforcement must use the shared watched-time expression with the plan-owned rolling window and a safe legacy server fallback');
+assert.match(base, /COALESCE\(fa\.plan_free_playback_window_days,js\.free_playback_window_days,7\)/, 'the period length must be plan-owned with a safe legacy server fallback');
+assert.match(base, /watchedSecondsInWindowSql\('ph','usage_period\.counted_from'\)/, 'enforcement must use the shared watched-time expression');
+assert.doesNotMatch(base, /watchedSecondsInWindowSql\('ph',"NOW\(\)-/, 'a rolling window must not return: ageing playback would remove active customers');
 assert.match(base, /EXISTS\([\s\S]*?active_playback_sessions[\s\S]*?aps\.jellyfin_account_id=ja\.id/, 'currently-playing protection must target the exact account');
 assert.match(base, /ph\.jellyfin_account_id=ja\.id[\s\S]*?ph\.jellyfin_account_id IS NULL[\s\S]*?ph\.access_lane_snapshot='free'[\s\S]*?ph\.access_lane_snapshot IS NULL/, 'Free playback must keep exact-account activity, retain unknown legacy orphan history conservatively, and exclude orphan rows known to belong to the paid lane');
 assert.doesNotMatch(base, /noPlaybackEligible|noPlaybackDays/, 'Free inactivity must have no login/activity timer');

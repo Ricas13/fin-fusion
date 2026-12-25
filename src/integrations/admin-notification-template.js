@@ -85,7 +85,7 @@ function titleFor(eventType, fallbackSubject, payload = {}) {
         'customer.access.suspended': 'Customer access suspended',
         'customer.access.removed': 'Customer access removed',
         'customer.access.disabled': 'Customer access removed',
-        'customer.service.inactive': 'Customer access suspended',
+        'customer.service.inactive': 'Free Server place ended',
         'customer.service.expired': 'Customer access removed',
         'server.offline': 'Server offline',
         'commercial.discount.redeemed': 'Discount redeemed',
@@ -143,8 +143,8 @@ function summaryFor(eventType, payload, fallbackText) {
         case 'subscription.activated': return `${user}'s${plan ? ` ${plan}` : ''} subscription is active.`;
         case 'subscription.expiring': return `${user}'s${plan ? ` ${plan}` : ''} subscription is approaching expiry.`;
         case 'customer.service.provisioned': return `${user}'s access${server ? ` on ${server}` : ''} has been provisioned.`;
-        case 'customer.access.suspended':
-        case 'customer.service.inactive': return `${user}'s access${server ? ` on ${server}` : ''} is suspended.`;
+        case 'customer.service.inactive': return `${user} was removed from the Free Server for inactivity.`;
+        case 'customer.access.suspended': return `${user}'s access${server ? ` on ${server}` : ''} is suspended.`;
         case 'customer.access.removed':
         case 'customer.access.disabled':
         case 'customer.service.expired': return `${user}'s access${server ? ` on ${server}` : ''} has been removed.`;

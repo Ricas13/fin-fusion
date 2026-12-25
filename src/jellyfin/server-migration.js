@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const { query, transaction } = require('../db');
 const planServers = require('./plan-servers');
 const provisioning = require('./provisioning-helpers');
@@ -66,7 +67,7 @@ async function recoverStaleMigrations(customerId = null) {
     for (const row of result.rows) {
         await query(`INSERT INTO audit_log(action,entity_type,entity_id,metadata)
                      VALUES('admin.customer.server_migration.stale_recovered','customer',$1,$2::jsonb)`,
-        [row.customer_id, JSON.stringify({ migrationId: row.id, staleMinutes: RUNNING_STALE_MINUTES })]).catch(() => {});
+        [row.customer_id, JSON.stringify({ migrationId: row.id, staleMinutes: RUNNING_STALE_MINUTES })]).catch(soft('jellyfin/server-migration audit_log'));
     }
     return result.rows;
 }

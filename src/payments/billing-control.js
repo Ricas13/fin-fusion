@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const { query } = require('../db');
 const lifecycle = require('./lifecycle');
 const billingMode = require('./subscription-billing-mode');
@@ -171,7 +172,7 @@ async function setRenewal(subscriptionId, enabled, actorUserId = null, { adapter
         await query(`INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,'subscription',$3,$4::jsonb)`, [actorUserId,enabled?'billing.renewal.resume':'billing.renewal.stop',row.id,JSON.stringify({provider:row.source,providerSubscriptionId:row.provider_subscription_id,providerOperationId:op.id})]);
         await providerOps.reconciled(op.id, { result:{subscriptionId:row.id,recovered:false} });
         return synced;
-    } catch (error) { await providerOps.recordError(op.id,error).catch(() => {}); throw error; }
+    } catch (error) { await providerOps.recordError(op.id,error).catch(soft('payments/billing-control providerOps.recordError')); throw error; }
 }
 function recoveryManual(message) { const error = new Error(message); error.providerOperationManual = true; return error; }
 function recoverySuperseded(message) { const error = new Error(message); error.providerOperationSuperseded = true; return error; }

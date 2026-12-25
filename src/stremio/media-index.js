@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const crypto=require('crypto');
 const {query,transaction}=require('../db');
 const registry=require('../jellyfin/registry');
@@ -88,7 +89,7 @@ async function indexServerUnlocked(serverId,{pageSize=500}={}){
       // Keep last_completed_at and item_count untouched: they describe the
       // previous complete serving snapshot, which remains valid after failure.
       await client.query(`UPDATE stremio_media_index_state SET status=CASE WHEN status='queued' THEN 'queued' ELSE 'failed' END,last_error=$2,updated_at=NOW() WHERE server_id=$1`,[serverId,String(error.message||error).slice(0,2000)]);
-    }).catch(()=>{});
+    }).catch(soft('stremio/media-index stremio_media_index_build'));
     throw error;
   }
 }
@@ -180,7 +181,7 @@ async function lookup(serverId,imdbId,itemType){
 async function removeItem(serverId,itemId){
   if(!serverId||!itemId)return 0;
   const result=await query('DELETE FROM stremio_media_index WHERE server_id=$1 AND item_id=$2',[serverId,String(itemId)]);
-  if(result.rowCount)await query(`UPDATE stremio_media_index_state SET item_count=GREATEST(0,item_count-$2),updated_at=NOW() WHERE server_id=$1`,[serverId,Number(result.rowCount)]).catch(()=>{});
+  if(result.rowCount)await query(`UPDATE stremio_media_index_state SET item_count=GREATEST(0,item_count-$2),updated_at=NOW() WHERE server_id=$1`,[serverId,Number(result.rowCount)]).catch(soft('stremio/media-index stremio_media_index_state'));
   return Number(result.rowCount||0);
 }
 

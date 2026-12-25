@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const crypto=require('crypto');
 const {query,transaction}=require('../db');
 const provisioning=require('../jellyfin/provisioning-helpers');
@@ -125,7 +126,7 @@ async function suspend(customerId,reason='No active Stremio entitlement'){
       if(row.jellyfin_access_token_encrypted){const retired=await detachLegacyToken(row);if(!retired)throw new Error('Could not verify revocation of legacy Stremio access; suspension will retry.');}
       await disableLegacyAccountIfUnowned(row.jellyfin_account_id);
     }catch(error){
-      await query(`UPDATE stremio_entitlements SET last_error=$2,updated_at=NOW() WHERE id=$1`,[row.id,compactError(error)]).catch(()=>{});
+      await query(`UPDATE stremio_entitlements SET last_error=$2,updated_at=NOW() WHERE id=$1`,[row.id,compactError(error)]).catch(soft('stremio/entitlements stremio_entitlements'));
       throw error;
     }
   }

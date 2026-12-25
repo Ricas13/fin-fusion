@@ -45,7 +45,8 @@ async function customerStatus(customerId) {
         reasons.push('Free Server inactivity enforcement is paused because this server does not have a trustworthy recent playback sample.');
     }
 
-    const playbackSeconds = Math.max(0, Number(row.playback_seconds || 0));
+    // Minutes counted toward the next deadline, not the enforcement total.
+    const playbackSeconds = Math.max(0, Number(row.target_seconds || 0));
     return {
         applies: true,
         telemetry,
@@ -58,7 +59,7 @@ async function customerStatus(customerId) {
         inactiveReferenceAt: row.inactive_reference_at || null,
         observationStartedAt: row.observation_started_at || null,
         hasPlayback: Boolean(row.has_playback),
-        firstPlaybackOnTime: Boolean(row.first_playback_on_time),
+        usageDeadlineAt: row.usage_deadline_at || null,
         playbackSeconds,
         playbackMinutes: Math.floor(playbackSeconds / 60),
         currentlyPlaying: Boolean(row.currently_playing),

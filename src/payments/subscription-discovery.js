@@ -3,6 +3,7 @@
 const Stripe = require('stripe');
 const { query } = require('../db');
 const providerSettings = require('./provider-settings');
+const providerHttp = require('./provider-http');
 const lifecycle = require('./lifecycle');
 const billingMode = require('./subscription-billing-mode');
 const unlinkedPaidTerm = require('./unlinked-paid-term');
@@ -12,6 +13,7 @@ const MAX_REMOTE_SUBSCRIPTIONS = 5000;
 const MAX_PROVIDER_PAGES = 2000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PAYPAL_DISCOVERY_DAYS = 1095;
+const PAYPAL_SCAN_LIMITS = Object.freeze({ timeout: 45000, maxResponseBytes: 16 * 1024 * 1024 });
 const PAYPAL_TRANSACTION_TYPES = Object.freeze(['T0002', 'T0003']);
 const STRIPE_CURRENT = new Set(['active', 'trialing', 'past_due', 'paused', 'unpaid']);
 const PAYPAL_CURRENT = new Set(['ACTIVE', 'SUSPENDED']);
@@ -260,20 +262,19 @@ async function stripeRemoteSubscriptions(context) {
 function paypalHost(cfg) { return cfg.environment === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com'; }
 async function paypalToken(cfg) {
     if (!cfg.clientId || !cfg.clientSecret) throw new Error('PayPal client ID and secret are not configured.');
-    const response = await fetch(`${paypalHost(cfg)}/v1/oauth2/token`, {
+    const { response, data: body } = await providerHttp.fetchJson('paypal', `${paypalHost(cfg)}/v1/oauth2/token`, {
         method: 'POST',
         headers: { Authorization: `Basic ${Buffer.from(`${cfg.clientId}:${cfg.clientSecret}`).toString('base64')}`, Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
         body: 'grant_type=client_credentials'
     });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok || !body.access_token) throw new Error(`PayPal OAuth failed: ${body.error_description || response.status}`);
+    if (!response.ok || !body?.access_token) throw new Error(`PayPal OAuth failed: ${body?.error_description || response.status}`);
     return body.access_token;
 }
+// Every call has a deadline, so one stalled PayPal response can no longer hang the whole scan. A full page of 500 transactions
+// is far larger and slower than an ordinary API answer, hence the wider limits.
 async function paypalJson(cfg, token, path) {
-    const response = await fetch(`${paypalHost(cfg)}${path}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'PayPal-Enforce-ISO8601-Format': 'true' } });
-    const text = await response.text();
-    let body = {};
-    if (text) { try { body = JSON.parse(text); } catch { body = { message: text }; } }
+    const { response, data } = await providerHttp.fetchJson('paypal', `${paypalHost(cfg)}${path}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'PayPal-Enforce-ISO8601-Format': 'true' } }, PAYPAL_SCAN_LIMITS);
+    const body = data || {};
     if (!response.ok) throw Object.assign(new Error(body.message || body.name || `PayPal HTTP ${response.status}`), { statusCode: response.status });
     return body;
 }
@@ -466,6 +467,7 @@ async function apply(actorUserId) {
 }
 
 module.exports = {
+    paypalJson,
     MAX_REMOTE_SUBSCRIPTIONS,
     PAYPAL_DISCOVERY_DAYS,
     PAYPAL_TRANSACTION_TYPES,

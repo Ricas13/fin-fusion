@@ -56,7 +56,8 @@ function formatDate(value) {
         day: 'numeric',
         month: 'short',
         year: 'numeric',
-        timeZone: 'UTC'
+        // A moment is shown in the site's timezone; a bare calendar date is the same day everywhere.
+        ...(/^\d{4}-\d{2}-\d{2}$/.test(String(value)) ? { timeZone: 'UTC' } : {})
     }).format(date);
 }
 

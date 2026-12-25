@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const {query,transaction}=require('../db');
 const subscriptionState=require('../entitlements/subscription-state');
 const serviceScope=require('../entitlements/service-scope');
@@ -206,7 +207,7 @@ async function changePlan({customerId,subscriptionId,targetPlanId,actorUserId=nu
   let overrideNote='';
   if(contract.placementDeferred){
     // Which follow-up is correct depends on whether the customer still has a Jellyfin account from their previous plan.
-    const current=(await query(`SELECT js.name FROM jellyfin_accounts ja JOIN jellyfin_servers js ON js.id=ja.server_id WHERE ja.customer_id=$1 AND ja.disabled=FALSE AND COALESCE(ja.account_purpose,'jellyfin')='jellyfin' ORDER BY ja.is_primary DESC NULLS LAST LIMIT 1`,[customerId]).catch(()=>({rows:[]}))).rows[0];
+    const current=(await query(`SELECT js.name FROM jellyfin_accounts ja JOIN jellyfin_servers js ON js.id=ja.server_id WHERE ja.customer_id=$1 AND ja.disabled=FALSE AND COALESCE(ja.account_purpose,'jellyfin')='jellyfin' ORDER BY ja.is_primary DESC NULLS LAST LIMIT 1`,[customerId]).catch(soft('access/admin-customer-lifecycle-service jellyfin_accounts', ()=>({rows:[]})))).rows[0];
     overrideNote=current
       ?` The new plan's servers are full, so this was applied as an administrator capacity override. The customer keeps their account on ${current.name} until you use Move server on the Jellyfin card (Move also overrides capacity).`
       :' The plan was full, so this was applied as an administrator capacity override and the customer has no server for it yet. Use Add to server on the Jellyfin card to place them.';

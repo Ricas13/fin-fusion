@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const express=require('express');
 const {query}=require('../db');
 const csrf=require('../auth/csrf');
@@ -53,7 +54,7 @@ async function changePlan(req,res){
   }catch(error){
     // Refused only because the target plan is full and the administrator has not agreed to override it: ask first.
     if(capacityConfirm.isCapacityRefusal(error)&&String(req.body.allowOverCapacity||'')!=='1'){
-      const c=await customer(req.params.customerId).catch(()=>null);
+      const c=await customer(req.params.customerId).catch(soft('platform/admin-customer-direct-lifecycle customer', ()=>null));
       if(c)return res.send(capacityConfirm.confirmPage(req,{customer:{id:c.id,name:c.name},message:String(error.message||'The target plan is currently full.'),what:'move this subscription',actionPath:`/admin/users/${encodeURIComponent(c.id)}/change-plan`,backHref:customerPath(c.id)}));
     }
     return res.redirect(303,customerPath(req.params.customerId,'error',clean(error.message||error,400)));

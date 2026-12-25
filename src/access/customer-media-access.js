@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const { query } = require('../db');
 const customerAccessState = require('./customer-access-state');
 
@@ -31,7 +32,7 @@ async function accessContext(customerId, { accounts = null, accessSnapshot = nul
       accounts: suppliedAccounts
         ? suppliedAccounts.filter(row => mediaType(row) === 'jellyfin')
         : null
-    }).catch(() => null)
+    }).catch(soft('access/customer-media-access customerAccessState.snapshot', () => null))
   ]);
   return {
     customerId,
@@ -86,7 +87,7 @@ function entitlementForAccountFromContext(account, context = {}) {
 async function entitlementForAccount(customerId, account, { accessSnapshot = null, embyEntitlement } = {}) {
   if (!account) return null;
   const [access, accounts] = await Promise.all([
-    accessSnapshot ? Promise.resolve(accessSnapshot) : customerAccessState.snapshot(customerId).catch(() => null),
+    accessSnapshot ? Promise.resolve(accessSnapshot) : customerAccessState.snapshot(customerId).catch(soft('access/customer-media-access customerAccessState.snapshot', () => null)),
     mediaRows(customerId)
   ]);
   return entitlementForAccountFromContext(account, { accessSnapshot: access, embyEntitlement, accounts });

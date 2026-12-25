@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const crypto = require('crypto');
 const { query, transaction } = require('../db');
 const incidents = require('./incidents');
@@ -196,7 +197,7 @@ async function record({ customerId, subscriptionId, amount, full = false, reason
         // Mark the attempt failed. It keeps counting toward the cap if it left a durable effect, and can be
         // resumed with the same amount and reason. The administrator is told exactly that.
         await query(`INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,'billing.refund.recorded_externally_failed','subscription',$2,$3::jsonb)`,
-            [actorUserId, sub.id, JSON.stringify({ submissionId: submission, eventId, error: String(error.message || error).slice(0, 300) })]).catch(() => {});
+            [actorUserId, sub.id, JSON.stringify({ submissionId: submission, eventId, error: String(error.message || error).slice(0, 300) })]).catch(soft('payments/operator-refund audit_log'));
         const failure = new Error(`The refund was only partly recorded (${String(error.message || 'unexpected error').slice(0, 150)}). Submit the same amount and reason again to finish it; steps that already completed are not repeated.`);
         failure.cause = error;
         throw failure;

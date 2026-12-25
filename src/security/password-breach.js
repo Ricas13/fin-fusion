@@ -8,10 +8,19 @@ const CACHE_TTL_MS = 15 * 60 * 1000;
 const CACHE_MAX_PREFIXES = 512;
 const cache = new Map();
 
+// The passwords attackers try first. Used only while the breach service cannot be reached, so that nobody is turned away by an
+// outage and the worst choices are still refused.
+const COMMON = new Set(`password password1 password12 password123 password1234 passw0rd p@ssw0rd p@ssword 12345678 123456789
+1234567890 87654321 987654321 11111111 00000000 88888888 12341234 11223344 1q2w3e4r 1q2w3e4r5t 1qaz2wsx qwertyui qwertyuiop
+qwerty12 qwerty123 qwerty1234 asdfghjk asdfghjkl zxcvbnm1 abcd1234 abc12345 abcdefgh iloveyou iloveyou1 princess princess1
+sunshine sunshine1 football football1 baseball superman superman1 batman123 michael1 jennifer computer internet starwars
+pokemon1 trustno1 whatever welcome1 welcome123 letmein1 letmein123 admin123 admin1234 administrator changeme changeme1
+dragon123 monkey123 charlie1 liverpool liverpool1 arsenal1 chelsea1 jellyfin jellyfin1 netflix1 captainfin`.split(/\s+/));
+
 function mode(env = process.env) {
     const configured = String(env.PASSWORD_BREACH_CHECK_MODE || '').trim().toLowerCase();
     if (['required','best_effort','off'].includes(configured)) return configured;
-    return String(env.NODE_ENV || '').toLowerCase() === 'test' ? 'off' : 'required';
+    return String(env.NODE_ENV || '').toLowerCase() === 'test' ? 'off' : 'best_effort';
 }
 
 function hashParts(password) {
@@ -75,7 +84,7 @@ async function check(password, options = {}) {
     } catch (error) {
         if (selectedMode === 'best_effort') {
             console.warn('Breached-password check unavailable:', error.message);
-            return { checked: false, pwned: false, count: 0, mode: selectedMode, error: error.message };
+            return { checked: false, pwned: COMMON.has(String(password || '').toLowerCase()), count: 0, mode: selectedMode, error: error.message };
         }
         const unavailable = new Error('Password safety checking is temporarily unavailable. Try again shortly.');
         unavailable.code = 'PASSWORD_BREACH_CHECK_UNAVAILABLE';

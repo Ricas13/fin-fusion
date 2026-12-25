@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('./soft-failure');
 const { query } = require('../db');
 const csrf = require('../auth/csrf');
 const providerSettings = require('../payments/provider-settings');
@@ -101,7 +102,7 @@ async function auditPaymentTest(actorUserId, provider, result, error = null) {
     const metadata = error
         ? { ok: false, error: String(error.message || error).slice(0, 300) }
         : { ok: true, limited: Boolean(result?.limited) };
-    await query(`INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,'admin.payment_credentials.test','payment_provider',$2,$3::jsonb)`, [actorUserId, provider, JSON.stringify(metadata)]).catch(() => {});
+    await query(`INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,'admin.payment_credentials.test','payment_provider',$2,$3::jsonb)`, [actorUserId, provider, JSON.stringify(metadata)]).catch(soft('platform/admin-integrations-inline audit_log'));
 }
 function registerRoutes(router) {
     router.post('/admin/settings/integrations/payments/:provider/test', async (req, res) => {

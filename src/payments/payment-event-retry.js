@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const { query } = require('../db');
 const lifecycle = require('./lifecycle');
 const stripe = require('./stripe');
@@ -86,7 +87,7 @@ async function run({ limit = 25 } = {}) {
                 addFailure(failureReasons, result?.error || result?.message || `${row.provider} retry returned processed=false`);
             }
         } catch (error) {
-            await lifecycle.finishPaymentEvent(row, error).catch(() => {});
+            await lifecycle.finishPaymentEvent(row, error).catch(soft('payments/payment-event-retry lifecycle.finishPaymentEvent'));
             summary.failed++;
             addFailure(failureReasons, error);
             console.error('Payment event retry failed:', { eventId: row.id, provider: row.provider, error: cleanError(error) });

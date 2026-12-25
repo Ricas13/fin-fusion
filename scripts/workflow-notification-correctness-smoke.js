@@ -1,5 +1,8 @@
 'use strict';
 
+// The dates below are written for a site set to UTC.
+process.env.TZ = 'UTC';
+
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -106,6 +109,10 @@ const expiryNotice = notificationTemplates.renderNotification({
     payload: { planName: 'Premium', expiresOn: '2026-09-01T00:00:00Z', autoRenewal: false, accountUrl: 'https://captainfin.example.test/account' }
 });
 assert(expiryNotice.telegram.includes('Premium expires 1 Sept 2026'), 'expiry chat must contain plan and date');
+process.env.TZ = 'America/New_York';
+assert.strictEqual(notificationTemplates.formatDate('2026-09-01T00:00:00Z'), '31 Aug 2026', 'a moment must be dated in the site timezone');
+assert.strictEqual(notificationTemplates.formatDate('2026-09-01'), '1 Sept 2026', 'a calendar date is the same day in every timezone');
+process.env.TZ = 'UTC';
 assert(expiryNotice.telegram.includes('Auto-renew is off.'), 'expiry chat must state the renewal state');
 assert(expiryNotice.email.facts.some(row => row.label === 'Next step'), 'expiry email must contain a next-step fact');
 
@@ -155,7 +162,12 @@ assert(jobs.includes('cursor:checkpoint.cursor.toISOString()'), 'failed lifecycl
 assert(lifecycleNotifications.includes("const STATE_KEY = 'notification_lifecycle_cursor_v1'"), 'notification lifecycle must persist a cursor');
 assert(lifecycleNotifications.includes("event_type='invoice.paid'"), 'Stripe paid invoices must produce renewal payment receipts');
 assert(lifecycleNotifications.includes("a.action='payment.subscription.activate'"), 'committed payment activations must produce payment receipts');
-assert(lifecycleNotifications.includes("action='customer.inactivity.disable_jellyfin'"), 'inactivity notifications must come from durable enforcement audit rows');
+assert(lifecycleNotifications.includes("a.action IN ('customer.inactivity.remove_jellyfin','customer.inactivity.finalize_free_plan')"), 'inactivity notifications must come from durable enforcement audit rows');
+{
+  // The alert once listened for an event name nothing wrote any more, so nobody was ever told. Every name it reads must be written.
+  const remover = fs.readFileSync(path.join(__dirname, '../src/automation/customer-inactivity-scoped.js'), 'utf8');
+  for (const action of ['customer.inactivity.remove_jellyfin', 'customer.inactivity.finalize_free_plan']) assert(remover.includes(`'${action}'`), `${action} must still be written by the inactivity remover`);
+}
 assert(lifecycleNotifications.includes("currentStatus === 'offline' && prior?.status !== 'offline'"), 'server offline notifications must be transition based');
 assert(lifecycleNotifications.includes("dedupeKey: `provisioning-failed:${row.customer_id}:${dateKey(row.last_success_at)}`"), 'provisioning failures must dedupe by failure episode');
 assert(lifecycleNotifications.includes("dedupeKey: `automation-error:${row.job_key}:${dateKey(row.last_success_at)}`"), 'automation failures must dedupe by failure episode');

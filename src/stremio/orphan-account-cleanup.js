@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const { query } = require('../db');
 const registry = require('../jellyfin/registry');
 const managedEntitlements = require('./managed-entitlements');
@@ -255,7 +256,7 @@ async function remove(row, options = {}) {
       jellyfinUserId: row.jellyfin_user_id,
       username: row.jellyfin_username,
       serverName: row.server_name
-    })]).catch(() => {});
+    })]).catch(soft('stremio/orphan-account-cleanup audit_log'));
     return { deleted: true };
   });
 }

@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const { query, transaction } = require('../db');
 const registry = require('./registry');
 const userImport = require('./user-import');
@@ -390,7 +391,7 @@ async function replaceManagedIdentity({ customerId, accountId, serverId, jellyfi
       oldJellyfinUserId: old.jellyfinUserId,
       error: String(error?.message || error).slice(0, 800),
       ownershipPreserved: true
-    })]).catch(() => {});
+    })]).catch(soft('jellyfin/identity-reconciliation audit_log'));
   }
 
   if (policyError) {
@@ -441,7 +442,7 @@ async function replaceManagedIdentity({ customerId, accountId, serverId, jellyfi
       customerId, serverId,
       oldJellyfinUserId: old.jellyfinUserId,
       warning: cleanupWarning.slice(0, 900)
-    })]).catch(() => {});
+    })]).catch(soft('jellyfin/identity-reconciliation audit_log'));
   } else {
     await query(`
       INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata)
@@ -450,7 +451,7 @@ async function replaceManagedIdentity({ customerId, accountId, serverId, jellyfi
       customerId, serverId,
       oldJellyfinUserId: old.jellyfinUserId,
       newJellyfinUserId: target.jellyfin_user_id
-    })]).catch(() => {});
+    })]).catch(soft('jellyfin/identity-reconciliation audit_log'));
   }
 
   // Full customer convergence is best-effort here. Identity replacement has

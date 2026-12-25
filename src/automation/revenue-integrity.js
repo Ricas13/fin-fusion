@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const crypto = require('crypto');
 const { query } = require('../db');
 const notifications = require('../integrations/notification-dispatch');
@@ -408,7 +409,7 @@ async function customerNames(findings) {
     const isUuid = id => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
     const ids = [...new Set(findings.slice(0, 40).flatMap(item => [item.customerId, ...(item.customerIds || [])]).map(id => String(id || '')).filter(isUuid))];
     if (!ids.length) return new Map();
-    const rows = await query(`SELECT c.id,COALESCE(NULLIF(c.display_name,''),NULLIF(u.username,'')) AS display_name,COALESCE(NULLIF(c.email,''),NULLIF(u.email,'')) AS email FROM customers c LEFT JOIN app_users u ON u.id=c.user_id WHERE c.id=ANY($1::uuid[])`, [ids]).then(r => r.rows).catch(() => []);
+    const rows = await query(`SELECT c.id,COALESCE(NULLIF(c.display_name,''),NULLIF(u.username,'')) AS display_name,COALESCE(NULLIF(c.email,''),NULLIF(u.email,'')) AS email FROM customers c LEFT JOIN app_users u ON u.id=c.user_id WHERE c.id=ANY($1::uuid[])`, [ids]).then(r => r.rows).catch(soft('automation/revenue-integrity app_users', () => []));
     return new Map(rows.map(row => [String(row.id), row]));
 }
 

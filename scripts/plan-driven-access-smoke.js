@@ -55,9 +55,9 @@ assert(!planLifecycleSource.includes('name="_lifecycleCheckboxes"'),'Unified pla
 assert(!planLifecycleSource.includes("editor-lifecycle"),'Unified plan editor must not own a per-plan lifecycle save action');
 assert(!fs.existsSync(path.join(root,'src/entitlements/plan-lifecycle-policy.js')),'Retired plan-level inactivity policy module must stay removed');
 
-// Global lifecycle settings own execution mode only. Thresholds are server-owned.
-assert.deepStrictEqual(lifecyclePolicyRuntime.normalize({enabled:true,dryRun:false,freeNoPlaybackDays:99,minimumPlaybackMinutes:999}),{enabled:true,dryRun:false},'Global lifecycle policy must ignore retired threshold fields');
-assert(lifecyclePolicySource.includes("const DEFAULTS = Object.freeze({ enabled: true, dryRun: false })"),'Global lifecycle defaults must contain execution switches only');
+// Global lifecycle settings own execution mode and the wait after repeated removals. Playback thresholds are plan-owned.
+assert.deepStrictEqual(lifecyclePolicyRuntime.normalize({enabled:true,dryRun:false,freeNoPlaybackDays:99,minimumPlaybackMinutes:999}),{enabled:true,dryRun:false,reclaimCooldownDays:7},'Global lifecycle policy must ignore retired threshold fields');
+assert(lifecyclePolicySource.includes("const DEFAULTS = Object.freeze({ enabled: true, dryRun: false, reclaimCooldownDays: 7 })"),'Global lifecycle defaults must contain execution switches and the return wait only');
 for(const field of ['free_first_playback_grace_days','free_playback_window_days','free_minimum_playback_minutes'])assert(inactivity.includes(field),`Free inactivity worker must read server-owned threshold ${field}`);
 assert(inactivity.includes("lifecyclePolicy = require('../entitlements/jellyfin-lifecycle-policy')")||inactivity.includes("lifecyclePolicy=require('../entitlements/jellyfin-lifecycle-policy')"),'Free inactivity worker must use the global execution-mode owner');
 assert(!inactivity.includes('planPolicy.')&&!inactivity.includes("plan-lifecycle-policy"),'Free inactivity worker must not recreate a plan-level policy layer');
@@ -89,14 +89,12 @@ const oldPlayback=inactivityRuntime.assessUsage({allocation_start_at:new Date(no
 assert.strictEqual(oldPlayback.hasPlayback,false,'Playback before the current allocation must not activate a newly allocated Free place');
 assert.strictEqual(oldPlayback.firstPlaybackEligible,true,'Pre-allocation playback must not prevent the first-play rule');
 const lowUsage=inactivityRuntime.assessUsage({allocation_start_at:new Date(now-10*day),first_playback_at:new Date(now-9*day),last_playback_at:new Date(now-2*day),playback_seconds:29*60},usagePolicy,now);
-assert.strictEqual(lowUsage.firstPlaybackOnTime,true,'An on-time first playback must activate the allocation');
 assert.strictEqual(lowUsage.usageEligible,true,'Rule 2 must apply after one full rolling window when watched minutes are below the server minimum');
 const enoughUsage=inactivityRuntime.assessUsage({allocation_start_at:new Date(now-10*day),first_playback_at:new Date(now-9*day),last_playback_at:new Date(now-2*day),playback_seconds:31*60},usagePolicy,now);
 assert.strictEqual(enoughUsage.usageEligible,false,'Meeting the rolling watched-minutes threshold must preserve Free access');
 const latePlayback=inactivityRuntime.assessUsage({allocation_start_at:new Date(now-10*day),first_playback_at:new Date(now-6*day),last_playback_at:new Date(now-1*day),playback_seconds:60*60},usagePolicy,now);
-assert.strictEqual(latePlayback.firstPlaybackOnTime,false,'A first playback after the activation deadline must remain late');
-assert.strictEqual(latePlayback.firstPlaybackEligible,true,'Late playback must not retroactively rescue a missed first-play deadline');
-assert.strictEqual(latePlayback.usageEligible,false,'The rolling-minutes rule must not replace the missed first-play rule');
+assert.strictEqual(latePlayback.firstPlaybackEligible,false,'Someone who started late but is watching must not be removed as never having played');
+assert.strictEqual(latePlayback.usageEligible,false,'A late starter who watches enough must keep Free access');
 assert(inactivity.includes('repairExistingHold: Boolean(row.already_held && eligible)')||inactivity.includes('repairExistingHold:Boolean(row.already_held&&eligible)'),'Held-but-present Free accounts must remain retryable after a failed exact-account deletion');
 assert(inactivity.includes('!row.currently_playing'),'A currently playing Free account must never be selected for inactivity removal');
 

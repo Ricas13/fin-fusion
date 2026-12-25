@@ -13,6 +13,11 @@ const LOOKBACK_DAYS = 90;
 const PAYPAL_RECOVERABLE = new Set(['ACTIVE', 'SUSPENDED']);
 const PAYPAL_TERMINAL = new Set(['CANCELLED', 'CANCELED', 'EXPIRED']);
 const PAYPAL_LOCALLY_ABANDONED = new Set(['expired', 'cancelled']);
+// The return page and PayPal's own notification normally collect an approved one-time payment within seconds.
+const PAYPAL_ORDER_SETTLE_MINUTES = 3;
+// A payment is only ever collected while the approval is recent; an older one is closed, never charged out of the blue.
+const PAYPAL_CAPTURE_WINDOW_HOURS = 72;
+const PAYPAL_ORDER_UNPAID = new Set(['CREATED', 'SAVED', 'PAYER_ACTION_REQUIRED', 'VOIDED']);
 
 function paypalResourceNotFound(error) {
     if (String(error?.provider || '').toLowerCase() !== 'paypal') return false;
@@ -48,11 +53,11 @@ async function candidates({ limit = DEFAULT_LIMIT, checkoutIntentIds = null, ign
         : [];
     const scopeSql = 'AND (cardinality($3::uuid[])=0 OR i.id=ANY($3::uuid[]))';
     // $3 is always bound (empty array when unscoped) so $4 keeps a fixed position.
-    const params = [safeLimit, LOOKBACK_DAYS, scopedIds, Boolean(ignoreLookback && scopedIds.length)];
+    const params = [safeLimit, LOOKBACK_DAYS, scopedIds, Boolean(ignoreLookback && scopedIds.length), PAYPAL_ORDER_SETTLE_MINUTES];
     const result = await query(`
         SELECT * FROM (
         SELECT i.id,i.customer_id,i.plan_id,i.provider,i.provider_checkout_id,i.checkout_mode,i.state,
-               i.provider_terminal_at,i.created_at,i.updated_at,i.operator_resolution,i.operator_resolved_at,paid.provider_transaction_id AS paid_capture_id,
+               i.provider_terminal_at,i.capacity_hold_until,i.expires_at,i.created_at,i.updated_at,i.operator_resolution,i.operator_resolved_at,paid.provider_transaction_id AS paid_capture_id,
                (i.created_at >= NOW() - INTERVAL '4 hours') AS in_window,
                ROW_NUMBER() OVER (PARTITION BY (i.created_at >= NOW() - INTERVAL '4 hours') ORDER BY i.updated_at ASC,i.id ASC) AS slot
         FROM billing_checkout_intents i
@@ -109,6 +114,16 @@ async function candidates({ limit = DEFAULT_LIMIT, checkoutIntentIds = null, ign
                   AND i.checkout_mode='payment'
                   AND paid.provider_transaction_id IS NOT NULL
               )
+              -- One-time PayPal order with no recorded payment yet: the customer may have approved it and closed the tab, and
+              -- PayPal's notification may never have arrived. Without this branch nobody would ever collect that payment.
+              OR (
+                  i.provider='paypal'
+                  AND i.checkout_mode='payment'
+                  AND i.state='open'
+                  AND i.provider_terminal_at IS NULL
+                  AND i.operator_resolution IS NULL
+                  AND ($4::boolean OR i.created_at <= NOW() - ($5::int * INTERVAL '1 minute'))
+              )
           )
           ${scopeSql}
         ) due
@@ -137,6 +152,9 @@ function defaultHandlers() {
         async paypalActivatePayment(row, order) {
             return paypal.activateCompletedOrder(order);
         },
+        async paypalCapturePayment(row) {
+            return paypal.captureOrder(row.provider_checkout_id);
+        },
         async markTerminal(row) {
             return checkoutIntents.completeVerifiedProvider(row.provider, row.provider_checkout_id, 'cancelled');
         },
@@ -153,8 +171,48 @@ async function recoverStripe(row, handlers) {
     return { state: 'terminal', detail: outcome?.status || 'terminal' };
 }
 
+function holdIsOver(row, now = Date.now()) {
+    const until = new Date(row?.capacity_hold_until || row?.expires_at || 0).getTime();
+    return !Number.isFinite(until) || until <= now;
+}
+
+// No payment is recorded for this order yet, so PayPal's own state decides: collect what the customer approved, activate what
+// was already collected, and close what was never paid once its hold is over (an unpaid order still inside it may yet be paid).
+async function recoverUncollectedPayPalPayment(row, handlers, { now = Date.now() } = {}) {
+    let order;
+    try {
+        order = await handlers.paypalPaymentOrder(row);
+    } catch (error) {
+        if (!paypalResourceNotFound(error)) throw error;
+        if (!holdIsOver(row, now)) return { state: 'waiting', detail: 'PROVIDER_NOT_FOUND' };
+        await handlers.markTerminal(row);
+        return { state: 'terminal', detail: 'PROVIDER_NOT_FOUND' };
+    }
+    const status = String(order?.status || '').trim().toUpperCase();
+    if (status === 'COMPLETED') {
+        await handlers.paypalActivatePayment(row, order);
+        return { state: 'recovered', detail: 'COMPLETED_PAYMENT' };
+    }
+    if (status === 'APPROVED' && now - new Date(row.created_at).getTime() <= PAYPAL_CAPTURE_WINDOW_HOURS * 3600000) {
+        try {
+            await handlers.paypalCapturePayment(row, order);
+            return { state: 'recovered', detail: 'APPROVED_PAYMENT_COLLECTED' };
+        } catch (error) {
+            if (!paypal.captureDeclined(error)) throw error;
+            // Declined card or lapsed approval: nothing was charged. Free the checkout so the customer can pay another way.
+            await handlers.markTerminal(row);
+            return { state: 'terminal', detail: 'CAPTURE_DECLINED' };
+        }
+    }
+    if ((status === 'APPROVED' || PAYPAL_ORDER_UNPAID.has(status)) && holdIsOver(row, now)) {
+        await handlers.markTerminal(row);
+        return { state: 'terminal', detail: status };
+    }
+    return { state: 'waiting', detail: status || 'provider_pending' };
+}
+
 async function recoverPayPalPayment(row, handlers) {
-    if (!row?.paid_capture_id) throw new Error('PayPal one-time recovery requires an authoritative paid capture.');
+    if (!row?.paid_capture_id) return recoverUncollectedPayPalPayment(row, handlers);
     const order = await handlers.paypalPaymentOrder(row);
     const status = providerLifecycleState.normalizeStatus('paypal',order?.status);
     if (status !== 'COMPLETED') {
@@ -272,6 +330,8 @@ module.exports = {
     DEFAULT_LIMIT,
     MAX_LIMIT,
     LOOKBACK_DAYS,
+    PAYPAL_ORDER_SETTLE_MINUTES,
+    PAYPAL_CAPTURE_WINDOW_HOURS,
     PAYPAL_RECOVERABLE,
     PAYPAL_TERMINAL,
     PAYPAL_LOCALLY_ABANDONED,
@@ -281,6 +341,7 @@ module.exports = {
     candidates,
     recoverStripe,
     recoverPayPalPayment,
+    recoverUncollectedPayPalPayment,
     recoverPayPal,
     run
 };

@@ -1,5 +1,6 @@
 'use strict';
 
+const { soft } = require('../platform/soft-failure');
 const { query, transaction } = require('../db');
 const accessHolds = require('./access-holds');
 const subscriptionState = require('./subscription-state');
@@ -270,7 +271,7 @@ async function restoreDisabledFreeAccess(customerId, { actorUserId = null, recon
                     ? String(rollbackReconcileError?.message || rollbackReconcileError).slice(0, 500)
                     : null
             })
-        ]).catch(() => {});
+        ]).catch(soft('entitlements/jellyfin-inactivity-restore audit_log'));
 
         if (rollbackHoldError) {
             const rollbackFailure = new Error(
