@@ -6,13 +6,18 @@ const QUIET_MS = 60000;
 const MAX_LABELS = 1000;
 const recent = new Map();
 
+// One failure is one line, so text sent by someone else can never look like a log entry of its own.
+function logText(error) {
+    return String(error?.message || error).replace(/\n|\r/g, '');
+}
+
 function report(label, error, now = Date.now()) {
     const entry = recent.get(label);
     if (entry && now - entry.at < QUIET_MS) { entry.skipped += 1; return false; }
     if (!entry && recent.size >= MAX_LABELS) recent.delete(recent.keys().next().value);
     const repeated = entry?.skipped ? ` (and ${entry.skipped} more since)` : '';
-    // One failure is one line, and an address in a message may carry a key; the log must not.
-    const reason = String(error?.message || error).replace(/[\r\n]+/g, ' ').replace(/((?:key|token|secret|password)=)[^&\s]+/gi, '$1…').slice(0, 500);
+    // An address in a message may carry a key; the log must not.
+    const reason = logText(error).replace(/((?:key|token|secret|password)=)[^&\s]+/gi, '$1…').slice(0, 500);
     recent.set(label, { at: now, skipped: 0 });
     console.warn(`${label} failed, carrying on: ${reason}${repeated}`);
     return true;
@@ -26,4 +31,4 @@ function soft(label, fallback = null) {
     };
 }
 
-module.exports = { soft, report };
+module.exports = { soft, report, logText };

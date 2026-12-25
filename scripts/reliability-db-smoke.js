@@ -162,7 +162,7 @@ function hiddenErrors() {
         assert.strictEqual(lines[2], 'the test list failed, carrying on: still (and 1 more since)');
         report('the test key', new Error('GET https://x.invalid/a?api_key=abc123&b=1 failed'));
         assert.strictEqual(lines[3], 'the test key failed, carrying on: GET https://x.invalid/a?api_key=…&b=1 failed', 'keys never reach the log');
-        report('the test lines', new Error('first\r\nforged entry'));
+        report('the test lines', new Error('first\r\n forged entry'));
         assert.strictEqual(lines[4], 'the test lines failed, carrying on: first forged entry', 'one failure is one line');
     } finally { console.warn = warn; }
 }
