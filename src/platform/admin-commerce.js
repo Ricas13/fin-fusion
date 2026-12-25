@@ -38,7 +38,7 @@ async function commerceData(){
         AND (s.cancel_at_period_end=TRUE OR s.status IN('trialing','past_due','paused') OR COALESCE(s.provider_subscription_id,'')='')
       ORDER BY s.current_period_end ASC LIMIT 25`),
     query(`SELECT currency, COALESCE(SUM(amount_minor) FILTER(WHERE state='available'),0)::bigint available_minor, COALESCE(SUM(amount_minor) FILTER(WHERE state='pending'),0)::bigint pending_minor FROM affiliate_credit_ledger GROUP BY currency ORDER BY currency`),
-    query(`SELECT currency, COALESCE(SUM(amount_minor) FILTER(WHERE entry_type='referral_reward' AND created_at>=NOW()-INTERVAL '30 days'),0)::bigint earned_minor, ABS(COALESCE(SUM(amount_minor) FILTER(WHERE entry_type='redeemed' AND created_at>=NOW()-INTERVAL '30 days'),0))::bigint redeemed_minor FROM affiliate_credit_ledger GROUP BY currency ORDER BY currency`),
+    query(`SELECT currency, COALESCE(SUM(amount_minor) FILTER(WHERE entry_type='earned' AND created_at>=NOW()-INTERVAL '30 days'),0)::bigint earned_minor, ABS(COALESCE(SUM(amount_minor) FILTER(WHERE entry_type='redeemed' AND created_at>=NOW()-INTERVAL '30 days'),0))::bigint redeemed_minor FROM affiliate_credit_ledger GROUP BY currency ORDER BY currency`),
     query(`SELECT COUNT(*)::int n FROM affiliate_profiles WHERE active=TRUE`),
     query(`SELECT setting_value FROM platform_settings WHERE setting_key='affiliate_program'`),
     incidents.recent(100),

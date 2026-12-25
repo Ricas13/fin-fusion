@@ -1,5 +1,6 @@
 'use strict';
 
+const { handleUnreadableValue } = require('./unreadable-request');
 const express=require('express');
 const csrf=require('../auth/csrf');
 const {customer360}=require('./customer-360');
@@ -64,6 +65,7 @@ function createAdminCustomer360Router(){
  router.post('/admin/users/:customerId/automation-protection',async(req,res)=>{if(!csrf.verify(req))return res.status(403).send('Invalid security token');try{const enabled=automationProtection.enabledFlag(req.body.enabled);await automationProtection.setAutomationProtection(req.params.customerId,{enabled,reason:req.body.reason,actorUserId:req.session.authUserId});return res.redirect(`/admin/users/${encodeURIComponent(req.params.customerId)}?message=${encodeURIComponent(enabled?'Customer protected from automatic Jellyfin cleanup.':'Automatic cleanup protection removed.')}`);}catch(error){return res.redirect(`/admin/users/${encodeURIComponent(req.params.customerId)}?error=${encodeURIComponent(error.message)}`);}});
  router.post('/admin/users/:customerId/renewal',async(req,res)=>{if(!csrf.verify(req))return res.status(403).send('Invalid or expired security token');try{const enabled=req.body.enabled==='1';await billingControl.setCustomerRenewal(req.params.customerId,enabled,req.session.authUserId);return res.redirect(path(req.params.customerId,'billing')+'&message='+encodeURIComponent(enabled?'Renewal resumed.':'Renewal stopped. Access continues until the current period ends.'));}catch(error){return res.redirect(path(req.params.customerId,'billing')+'&error='+encodeURIComponent(`Could not change renewal. ${String(error.message||'Try again.').slice(0,300)}`));}});
  router.post('/admin/users/:customerId/plan-change/cancel',async(req,res)=>{if(!csrf.verify(req))return res.status(403).send('Invalid or expired security token');try{await planChange.cancelPendingChange(req.params.customerId,req.session.authUserId);return res.redirect(path(req.params.customerId,'billing')+'&message='+encodeURIComponent('Pending plan change cancelled.'));}catch(error){return res.redirect(path(req.params.customerId,'billing')+'&error='+encodeURIComponent(`Could not cancel the pending plan change. ${String(error.message||'Try again.').slice(0,300)}`));}});
+ router.use('/admin/users/:customerId', handleUnreadableValue);
  router.use('/admin/users/:customerId',async(error,_req,res,_next)=>{console.error('Customer 360 route error:',error.message);await runtimeSettings.ensureLoaded().catch(()=>{});return res.status(500).render('auth/message',{siteName:runtimeSettings.siteName(),title:'Customer unavailable',message:'The customer profile could not be loaded safely.',link:'/admin/users',linkText:'Back to Customers'})});
  return router;
 }

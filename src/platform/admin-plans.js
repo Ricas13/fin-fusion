@@ -1,5 +1,6 @@
 'use strict';
 
+const { handleUnreadableValue } = require('./unreadable-request');
 const express=require('express');
 const {query}=require('../db');
 const csrf=require('../auth/csrf');
@@ -154,6 +155,7 @@ function createAdminPlansRouter(){
     }catch(error){return res.redirect(`/admin/plans/${encodeURIComponent(req.params.id)}/edit?error=${encodeURIComponent(error.message)}`)}
   });
 
+  r.use('/admin/plans', handleUnreadableValue);
   r.use('/admin/plans',async(error,_req,res,_next)=>{console.error('Plans error:',error.message);await runtimeSettings.ensureLoaded().catch(()=>{});return res.status(500).render('auth/message',{siteName:runtimeSettings.siteName(),title:'Plans unavailable',message:'Plans could not be loaded safely.',link:'/admin',linkText:'Back'})});
   return r;
 }

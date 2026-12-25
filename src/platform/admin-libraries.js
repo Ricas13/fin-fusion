@@ -1,5 +1,6 @@
 'use strict';
 
+const { handleUnreadableValue } = require('./unreadable-request');
 const express = require('express');
 const csrf = require('../auth/csrf');
 const registry = require('../jellyfin/registry');
@@ -25,6 +26,7 @@ function createAdminLibrariesRouter(){
       return res.redirect(`/admin/servers?error=${encodeURIComponent('The library scan could not be started safely.')}#server-${encodeURIComponent(req.params.serverId)}`);
     }
   });
+  router.use('/admin/libraries', handleUnreadableValue);
   router.use('/admin/libraries',(error,_req,res,_next)=>{console.error('Libraries route error:',error.message);return res.status(500).render('auth/message',{siteName:process.env.SITE_NAME||'CAPTAiNFiN',title:'Libraries unavailable',message:'Library information could not be loaded safely.',link:'/admin/servers',linkText:'Return to Servers'});});
   return router;
 }

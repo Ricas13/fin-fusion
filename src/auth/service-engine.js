@@ -481,7 +481,7 @@ async function changePassword(userId, currentPassword, newPassword, currentSessi
 
 async function regenerateRecoveryCodes(userId, currentTotpCode, req) {
     const user = await getStaffById(userId);
-    if (!user || !user.totp_enabled) throw new Error('Two-factor authentication is not enabled');
+    if (!user || !user.totp_enabled) throw Object.assign(new Error('Two-factor authentication is not enabled'), { code: 'TWO_FACTOR_NOT_ENABLED' });
     const secret = authDecrypt(user.totp_secret_encrypted);
     if (!totp.verifyTotp(secret, currentTotpCode)) {
         await recordEvent({ userId, eventType: '2fa.recovery_regeneration_failed', success: false, req });

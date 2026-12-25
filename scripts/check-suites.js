@@ -237,6 +237,7 @@ module.exports = {
       "node scripts/stripe-invoice-link-db-smoke.js",
       "node scripts/bulk-media-account-db-smoke.js",
       "node scripts/backup-restore-db-smoke.js",
+      "node scripts/unreadable-address-db-smoke.js",
       "node scripts/customer-experience-db-smoke.js",
       "node scripts/reliability-db-smoke.js",
       "node scripts/platform-coherence-db-smoke.js",

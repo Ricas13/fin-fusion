@@ -1,6 +1,7 @@
 'use strict';
 
 const { soft } = require('./soft-failure');
+const { handleUnreadableValue } = require('./unreadable-request');
 const express=require('express');
 const crypto=require('crypto');
 const bcrypt=require('bcryptjs');
@@ -68,7 +69,7 @@ function stremioSection(d,token,state){
 
 function createAdminCustomerManagementRouter(){
   const r=express.Router();r.use('/admin/users',gate,noStore);
-  r.get('/admin/users/:customerId/manage/context',async(req,res)=>{try{const d=await customer360(req.params.customerId);if(!d)return res.status(404).json({ok:false,error:'Customer not found'});const type=serviceType(d),hasJellyfinAccount=d.accounts.some(a=>a.account_purpose==='jellyfin');return res.json({ok:true,serviceType:type,hasJellyfinAccount,stremioEligible:type==='stremio'||type==='bundle',portalActive:Boolean(d.customer.login_active),portalEnrolled:Boolean(d.customer.app_user_id)});}catch(error){return res.status(500).json({ok:false,error:'Customer context unavailable'});}});
+  r.get('/admin/users/:customerId/manage/context',async(req,res)=>{try{const d=await customer360(req.params.customerId);if(!d)return res.status(404).json({ok:false,error:'Customer not found'});const type=serviceType(d),hasJellyfinAccount=d.accounts.some(a=>a.account_purpose==='jellyfin');return res.json({ok:true,serviceType:type,hasJellyfinAccount,stremioEligible:type==='stremio'||type==='bundle',portalActive:Boolean(d.customer.login_active),portalEnrolled:Boolean(d.customer.app_user_id)});}catch(error){return handleUnreadableValue(error,req,res,()=>res.status(500).json({ok:false,error:'Customer context unavailable'}));}});
   r.get('/admin/users/:customerId/manage',(req,res)=>{const key=req.query.error?'error':req.query.message?'message':'',message=key?String(req.query[key]||''):'';return res.redirect(accessPath(req.params.customerId,key,message));});
 
   r.post('/admin/users/:customerId/manage/portal/enrol',async(req,res)=>{if(!csrf.verify(req))return res.status(403).send('Invalid security token');try{const username=text(req.body.username,40),email=text(req.body.email,254).toLowerCase();if(!/^[A-Za-z0-9._-]{3,40}$/.test(username)||!email.includes('@'))throw new Error('Check the portal username and email.');const randomHash=await bcrypt.hash(crypto.randomBytes(32).toString('base64url'),12);const userId=await customerCommands.enrolPortal({customerId:req.params.customerId,username,email,passwordHash:randomHash,actorUserId:req.session.authUserId});const act=await activation.create({userId,purpose:'customer_activation',ttlDays:7,createdBy:req.session.authUserId});await customerCommands.setActivationDeadline(req.params.customerId,act.expires_at);return redirect(res,req.params.customerId,'message','Customer enrolled. The onboarding link is available below.');}catch(error){return redirect(res,req.params.customerId,'error',error.code==='23505'?'That username or email already exists.':error.message);}});

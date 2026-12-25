@@ -1,4 +1,5 @@
 'use strict';
+const { handleUnreadableValue } = require('./unreadable-request');
 const express=require('express');
 const {query}=require('../db');
 const runtimeSettings=require('./runtime-settings');
@@ -8,5 +9,5 @@ async function userDetail(customerId){const customer=await query(`SELECT c.id,c.
 // Customer list/detail and reconciliation now have dedicated owners. Keep this
 // legacy router only as the established error boundary for /admin/users while
 // callers transition away from the old admin-users module.
-function createAdminUsersRouter(){const router=express.Router();router.use('/admin/users',requireNativeAdmin,noStore);router.use('/admin/users',async(error,_req,res,_next)=>{console.error('Admin users route error:',error.message);await runtimeSettings.ensureLoaded().catch(()=>{});return res.status(500).render('auth/message',{siteName:runtimeSettings.siteName(),title:'Users unavailable',message:'The users view could not be loaded safely.',link:'/admin',linkText:'Return to Administration'})});return router}
+function createAdminUsersRouter(){const router=express.Router();router.use('/admin/users',requireNativeAdmin,noStore);router.use('/admin/users',handleUnreadableValue);router.use('/admin/users',async(error,_req,res,_next)=>{console.error('Admin users route error:',error.message);await runtimeSettings.ensureLoaded().catch(()=>{});return res.status(500).render('auth/message',{siteName:runtimeSettings.siteName(),title:'Users unavailable',message:'The users view could not be loaded safely.',link:'/admin',linkText:'Return to Administration'})});return router}
 module.exports={createAdminUsersRouter,userDetail};
