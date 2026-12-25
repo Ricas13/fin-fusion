@@ -37,7 +37,7 @@ function request(method, path, { cookie = '', form = null } = {}) {
 const sessionCookie = response => (response.headers['set-cookie'] || []).find(value => value.startsWith('steamfusion.sid')) || '';
 const daysLeft = cookie => (new Date(/Expires=([^;]+)/i.exec(cookie)[1]).getTime() - Date.now()) / DAY;
 
-runDbSmoke('customer experience DB smoke', async () => {
+async function experience() {
     await operations.save({ ...operations.DEFAULTS, publicBaseUrl: 'https://portal.example.test', timezone: 'Europe/London' });
     const username = unique('stay').slice(0, 30);
     const user = (await query(`INSERT INTO app_users(username,email,password_hash,role,email_verified_at) VALUES($1,$2,$3,'customer',NOW()) RETURNING id`, [username, `${username}@example.invalid`, await bcrypt.hash('correct horse battery', 4)])).rows[0];
@@ -61,6 +61,16 @@ runDbSmoke('customer experience DB smoke', async () => {
         assert(Math.abs(daysLeft(sessionCookie(later)) - 7) < 0.01, 'a visit later in the week must move the browser cookie forward');
         const stored = (await query(`SELECT EXTRACT(EPOCH FROM expires_at-NOW())/86400 AS days FROM auth_sessions WHERE user_id=$1`, [user.id])).rows[0];
         assert(Math.abs(Number(stored.days) - 7) < 0.01, 'and the stored end with it');
+
+        // Asking for access to be set up again contacts the media servers, so it is limited, and says so in plain words.
+        const _csrf = /name="_csrf" value="([^"]+)"/.exec(later.text)[1];
+        const retry = async () => decodeURIComponent((await request('POST', '/account/provisioning/retry', { cookie, form: { _csrf } })).headers.location);
+        for (let i = 0; i < 10; i++) assert.doesNotMatch(await retry(), /Please wait a few minutes/);
+        assert.match(await retry(), /Please wait a few minutes before trying again/);
+        const confirm = () => request('POST', '/account/confirm-portal-password', { cookie, form: { token: 'x', _csrf } });
+        for (let i = 0; i < 20; i++) assert.strictEqual((await confirm()).status, 400);
+        assert.strictEqual((await confirm()).status, 429, 'confirmation links cannot be guessed at speed');
+
         await query(`UPDATE auth_sessions SET expires_at=NOW()-INTERVAL '1 minute' WHERE user_id=$1`, [user.id]);
         const expired = await request('GET', '/account/support', { cookie });
         assert.match(expired.headers.location || '', /session=expired/, 'a session that has ended must stay ended');
@@ -101,4 +111,13 @@ runDbSmoke('customer experience DB smoke', async () => {
     assert.strictEqual(states[failing.id].status, 'failed');
     assert.strictEqual(states[failing.id].later, true);
     assert.strictEqual(emailSettings.send, send);
+}
+
+// The site address and timezone set here would otherwise stay set for the tests that share this database.
+runDbSmoke('customer experience DB smoke', async () => {
+    const before = (await query('SELECT setting_key,setting_value FROM platform_settings')).rows;
+    try { await experience(); } finally {
+        await query('DELETE FROM platform_settings WHERE NOT(setting_key=ANY($1::text[]))', [before.map(row => row.setting_key)]);
+        for (const row of before) await query('UPDATE platform_settings SET setting_value=$2 WHERE setting_key=$1', [row.setting_key, row.setting_value]);
+    }
 });

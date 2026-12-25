@@ -88,7 +88,7 @@ const store = {
 const page = renderStorefront({ site: 'CAPTAiNFiN', plans, store, registrationOpen: false, logged: false,support:{supportEmail:'support@example.test'},paymentMethods:methods });
 for (const expected of [
     'heroSection','paymentMethodsSection','Payment methods accepted','Card payments','PayPal','Crypto','freeTierPanel','pricingGrid','finalCta','Your entertainment. One simple subscription.',
-    'Free access','Still here — currently full.','Choose the Jellyfin server access that fits you.','Stremio plans',
+    'Free access','Free Access is full right now.','Sign in to join the waiting list','Choose the Jellyfin server access that fits you.','Stremio plans',
     'Currently full','support@example.test'
 ]) assert.ok(page.includes(expected), `rendered storefront should include ${expected}`);
 assert.ok(page.indexOf('heroSection') < page.indexOf('paymentMethodsSection'), 'payment methods should sit directly below the hero');
@@ -96,6 +96,13 @@ assert.ok(page.indexOf('paymentMethodsSection') < page.indexOf('id="free-access"
 assert.ok(page.indexOf('id="free-access"') < page.indexOf('id="plans"'), 'free access should appear above paid/trial plan cards');
 assert.ok(page.indexOf('id="plans"') < page.indexOf('id="stremio"'), 'main plans should appear before Stremio');
 for(const removed of ['featureGrid','experienceSection','stepsGrid','Everything you need to watch your way','From account to watching in minutes'])assert.ok(!page.includes(removed),`old marketing section should be gone: ${removed}`);
+
+assert.ok(!page.includes('Create an account and join'),'a visitor must not be told to create an account while sign-ups are closed');
+assert.ok(page.includes('href="/account/login?next=%2Faccount%23plans">Join the waiting list'),'an existing customer signs in to join the waiting list');
+const fullPage = renderStorefront({ site: 'CAPTAiNFiN', plans, store, registrationOpen: true, logged: false, paymentMethods:[] });
+assert.ok(fullPage.includes('Create an account and join the waiting list')&&fullPage.includes('href="/account/register">Join the waiting list'),'a new visitor can sign up to join the waiting list');
+const fullSignedIn = renderStorefront({ site: 'CAPTAiNFiN', plans, store, registrationOpen: true, logged: true, paymentMethods:[] });
+assert.ok(fullSignedIn.includes('href="/account#plans">Join the waiting list'),'a signed-in customer joins the waiting list from their plans');
 
 const openPlans=plans.map(plan=>plan.is_free_tier?{...plan,capacity:{limit:20,used:3,remaining:17,soldOut:false,label:'Available',kind:'available'}}:plan);
 const openPage = renderStorefront({ site: 'CAPTAiNFiN', plans:openPlans, store, registrationOpen: true, logged: false, paymentMethods:[methods[1]],csrfToken:'csrf-test' });

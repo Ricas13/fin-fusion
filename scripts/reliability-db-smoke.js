@@ -65,6 +65,7 @@ async function mediaServers() {
         const asked = new Set();
         let allAsked; const together = new Promise(resolve => { allAsked = resolve; });
         registry.request = async serverId => {
+            if (!servers.includes(serverId)) return []; // left by an earlier test sharing this database
             asked.add(serverId);
             if (servers.every(id => asked.has(id))) allAsked();
             await Promise.race([together, new Promise((_, reject) => { setTimeout(() => reject(new Error('servers were asked one after another')), 3000).unref(); })]);
@@ -161,6 +162,8 @@ function hiddenErrors() {
         assert.strictEqual(lines[2], 'the test list failed, carrying on: still (and 1 more since)');
         report('the test key', new Error('GET https://x.invalid/a?api_key=abc123&b=1 failed'));
         assert.strictEqual(lines[3], 'the test key failed, carrying on: GET https://x.invalid/a?api_key=…&b=1 failed', 'keys never reach the log');
+        report('the test lines', new Error('first\r\nforged entry'));
+        assert.strictEqual(lines[4], 'the test lines failed, carrying on: first forged entry', 'one failure is one line');
     } finally { console.warn = warn; }
 }
 
@@ -172,6 +175,7 @@ async function safetySuggestions() {
     const keys = async env => (await suggestions.list(env)).map(row => row.key).sort();
     const settingsBefore = (await query(`SELECT setting_value FROM platform_settings WHERE setting_key='platform'`)).rows[0]?.setting_value;
     const customer = (await query(`INSERT INTO customers(display_name) VALUES($1) RETURNING id`, [unique('suggest')])).rows[0].id;
+    const oneStep = (await query(`SELECT id FROM app_users WHERE role='admin' AND totp_enabled=FALSE`)).rows.map(row => row.id);
     const admin = (await query(`INSERT INTO app_users(username,password_hash,role,active) VALUES($1,'x','admin',TRUE) RETURNING id`, [unique('admin')])).rows[0].id;
     try {
         assert.deepStrictEqual(await keys({}), ['admin-two-step', 'offsite-backups']);
@@ -197,6 +201,7 @@ async function safetySuggestions() {
         await query('DELETE FROM stream_policy_events WHERE customer_id=$1', [customer]);
         await query('DELETE FROM customers WHERE id=$1', [customer]);
         await query('DELETE FROM app_users WHERE id=$1', [admin]);
+        await query('UPDATE app_users SET totp_enabled=FALSE WHERE id=ANY($1::uuid[])', [oneStep]);
     }
 }
 

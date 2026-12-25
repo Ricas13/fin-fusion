@@ -88,7 +88,7 @@ assert(onboarding.includes("isFreePlan&&(soldOut||")&&onboarding.includes("inclu
 {
   const render=state=>ejs.render(freePlace,{csrfToken:'t',discordInviteUrl:'https://discord.example/invite',freePlace:{waiting:false,position:null,blockedUntilLabel:'',...state}});
   const full=render({}),waiting=render({waiting:true,position:3}),blocked=render({blockedUntilLabel:'Friday 8 January'});
-  assert(full.includes('/account/free-waitlist/join')&&full.includes('https://discord.example/invite'),'a full Free Server must offer the waiting list and still link Discord');
+  assert(full.includes('/account/free-waitlist/join')&&full.includes('<a href="https://discord.example/invite"'),'a full Free Server must offer the waiting list and still link Discord');
   assert(waiting.includes('number 3 on the waiting list')&&waiting.includes('/account/free-waitlist/leave')&&!waiting.includes('/join'),'a waiting customer must see their position and be able to leave');
   assert(blocked.includes('from <strong>Friday 8 January</strong>')&&!blocked.includes('<form'),'a customer who must wait must see the date');
 }

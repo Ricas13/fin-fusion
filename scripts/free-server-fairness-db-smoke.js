@@ -47,7 +47,8 @@ async function removal(customerId, daysAgo, metadata = {}) {
         [customerId, JSON.stringify({ subscriptionId: unique('sub'), ...metadata }), daysAgo]);
 }
 
-runDbSmoke('Free Server fairness DB smoke', async () => {
+const people = [], servers = [];
+async function fairness() {
     warnings();
     mailboxes();
     const customer = async label => {
@@ -55,6 +56,7 @@ runDbSmoke('Free Server fairness DB smoke', async () => {
         const user = (await query(`INSERT INTO app_users(username,email,password_hash,role,email_verified_at) VALUES($1,$2,'x','customer',NOW()) RETURNING id`, [unique(label).slice(0, 38), email])).rows[0];
         const row = await fixtureCustomer({ query }, { displayName: `Fair ${label}` });
         await query('UPDATE customers SET user_id=$2,email=$3 WHERE id=$1', [row.id, user.id, email]);
+        people.push({ id: row.id, userId: user.id });
         return row.id;
     };
 
@@ -136,6 +138,7 @@ runDbSmoke('Free Server fairness DB smoke', async () => {
     for (const location of ['London', 'Paris']) {
         const server = (await query(`INSERT INTO jellyfin_servers(name,slug,server_class,media_server_type,base_url,public_url,api_key_encrypted,enabled,priority,max_users,health_status,allow_new_users,placement_mode,location)
             VALUES($1,$1,'free','jellyfin','https://fair.invalid','https://fair.invalid',$2,TRUE,1,2,'healthy',TRUE,'active',$3) RETURNING id`, [unique('fair'), encryptWithEnv('test-key', 'JELLYFIN_ENCRYPTION_KEY', 'jf1'), location])).rows[0];
+        servers.push(server.id);
         await query('INSERT INTO plan_server_eligibility(plan_id,server_id,weight) VALUES($1,$2,100) ON CONFLICT DO NOTHING', [freePlan.id, server.id]);
     }
     const advertised = await publicFree.usage(freePlan.id);
@@ -175,4 +178,13 @@ runDbSmoke('Free Server fairness DB smoke', async () => {
     assert.strictEqual(await emailIdentity.registrationBanned(`other${mailbox}@gmail.com`, query), false);
     await query('UPDATE customer_bans SET revoked_at=NOW() WHERE id=$1', [ban.id]);
     assert.strictEqual(await emailIdentity.registrationBanned(variant, query), false);
-});
+}
+
+// Tests that share this database expect the Free pool as they left it, so the places opened here are closed again.
+async function tidy() {
+    await query('DELETE FROM customers WHERE id=ANY($1::uuid[])', [people.map(row => row.id)]);
+    await query('DELETE FROM app_users WHERE id=ANY($1::uuid[])', [people.map(row => row.userId)]);
+    await query('DELETE FROM jellyfin_servers WHERE id=ANY($1::uuid[])', [servers]);
+}
+
+runDbSmoke('Free Server fairness DB smoke', async () => { try { await fairness(); } finally { await tidy(); } });

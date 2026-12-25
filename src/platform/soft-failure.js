@@ -11,8 +11,8 @@ function report(label, error, now = Date.now()) {
     if (entry && now - entry.at < QUIET_MS) { entry.skipped += 1; return false; }
     if (!entry && recent.size >= MAX_LABELS) recent.delete(recent.keys().next().value);
     const repeated = entry?.skipped ? ` (and ${entry.skipped} more since)` : '';
-    // An address in a message may carry a key; the log must not.
-    const reason = String(error?.message || error).replace(/((?:key|token|secret|password)=)[^&\s]+/gi, '$1…').slice(0, 500);
+    // One failure is one line, and an address in a message may carry a key; the log must not.
+    const reason = String(error?.message || error).replace(/[\r\n]+/g, ' ').replace(/((?:key|token|secret|password)=)[^&\s]+/gi, '$1…').slice(0, 500);
     recent.set(label, { at: now, skipped: 0 });
     console.warn(`${label} failed, carrying on: ${reason}${repeated}`);
     return true;
