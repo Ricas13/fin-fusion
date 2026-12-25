@@ -135,7 +135,9 @@ async function record({ customerId, subscriptionId, amount, full = false, reason
             if (event.sid === sid) continue;
             const first = (await client.query(`SELECT metadata->>'fingerprint' AS fp,metadata->>'eventId' AS event_id FROM audit_log WHERE action='billing.refund.recorded_externally' AND metadata->>'submissionId'=$1 ORDER BY created_at, id LIMIT 1`, [event.sid])).rows[0];
             if (!first || first.fp !== fingerprint) continue;
-            const done = (await client.query(`SELECT 1 FROM audit_log WHERE action='billing.refund.recorded_externally_completed' AND metadata->>'submissionId'=$1 LIMIT 1`, [event.sid])).rowCount > 0;
+            const done = (await client.query(`SELECT created_at>NOW()-INTERVAL '1 minute' AS just_now FROM audit_log WHERE action='billing.refund.recorded_externally_completed' AND metadata->>'submissionId'=$1 ORDER BY created_at DESC LIMIT 1`, [event.sid])).rows[0];
+            // Two administrators can send the same refund together, and the first can be finished by the time the second is looked at.
+            if (done?.just_now) throw new Error('This refund was already recorded a moment ago. If the customer was refunded twice, wait a minute and record the second refund.');
             if (done) continue;
             const failed = event.action === 'billing.refund.recorded_externally_failed';
             const stale = Date.now() - new Date(event.created_at).getTime() >= 5 * 60 * 1000;

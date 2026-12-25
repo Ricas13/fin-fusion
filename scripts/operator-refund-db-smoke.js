@@ -77,7 +77,7 @@ async function main() {
     const raceBase = { customerId: raceCustomer.id, subscriptionId: raceSub.id, reason: 'Refunded in the Plisio dashboard after a duplicate payment' };
     const race = await Promise.allSettled([sid(), sid()].map(id => operatorRefund.record({ ...raceBase, amount: '7.00', submissionId: id })));
     assert.strictEqual(race.filter(r => r.status === 'fulfilled').length, 1, 'two concurrent 7.00 refunds against a 10.00 plan: exactly one is recorded');
-    assert(race.find(r => r.status === 'rejected').reason.message.match(/more than the plan cost|already being recorded/i), 'the other is refused (as an identical refund in flight, or by the cap)');
+    assert(race.find(r => r.status === 'rejected').reason.message.match(/more than the plan cost|already being recorded|already recorded a moment ago/i), 'the other is refused (as an identical refund in flight or just finished, or by the cap)');
     const raceTotal = Number((await query(`SELECT COALESCE(SUM(-gross_amount_minor),0) n FROM payment_history_transactions WHERE customer_id=$1`, [raceCustomer.id])).rows[0].n);
     assert.strictEqual(raceTotal, 700, 'the ledger shows 7.00 refunded, never 14.00');
 
@@ -171,6 +171,7 @@ async function main() {
     } finally { incidentsModule.record = keepIncident2; }
     const resumers = await Promise.allSettled([sid(), sid()].map(id => operatorRefund.record({ ...resumeBase, submissionId: id })));
     assert.strictEqual(resumers.filter(r => r.status === 'fulfilled').length, 1, 'exactly one concurrent request resumes the failed attempt');
+    await assert.rejects(() => operatorRefund.record({ ...resumeBase, submissionId: sid() }), /already recorded a moment ago/, 'the same refund sent just after the first one finished is not recorded again');
     assert.strictEqual((await query(`SELECT COUNT(*)::int n FROM payment_history_transactions WHERE customer_id=$1`, [resumeCustomer.id])).rows[0].n, 1, 'and there is exactly one ledger entry');
 
     // A cash refund that ended the plan but failed before completing still counts toward the cap.
