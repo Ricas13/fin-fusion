@@ -169,6 +169,8 @@ async function deleteJellyfinPage(req,c){
   return pageShell(req,c,'Delete Jellyfin account(s)','Individual customer action',`${rows}${form}`);
 }
 
+// Opened without a (valid) subscription: the customer page is where one is chosen, so that is where the reason is shown.
+function needsSubscriptionChoice(error){return /^(Choose the subscription|That (trial )?subscription is not available|The selected subscription is not a current trial)/.test(String(error?.message||''));}
 async function renderAction(req,res,next){
   try{
     const customerId=String(req.params.customerId||'');
@@ -183,7 +185,7 @@ async function renderAction(req,res,next){
     return res.send(await deleteJellyfinPage(req,c));
   }catch(error){
     const message=String(error?.message||'');
-    if(/^(Choose the subscription|That (trial )?subscription is not available|The selected subscription is not a current trial)/.test(message)&&UUID.test(String(req.params.customerId||'')))return res.redirect(customerPath(req.params.customerId,'error',message));
+    if(needsSubscriptionChoice(error)&&UUID.test(String(req.params.customerId||'')))return res.redirect(customerPath(req.params.customerId,'error',message));
     return next(error);
   }
 }
@@ -270,6 +272,7 @@ function createAdminCustomerIndividualActionsRouter(){
 }
 
 module.exports={
+  needsSubscriptionChoice,
   DIRECT_ACTIONS,
   createAdminCustomerIndividualActionsRouter,
   currentSubscription,

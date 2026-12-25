@@ -11,6 +11,8 @@ const renewalCredits = require('./service-credit-renewals');
 const providerSettings = require('./provider-settings');
 const mappingVerification = require('./provider-mapping-verification');
 const providerHttp = require('./provider-http');
+const stripeApi = require('./stripe-api');
+const { soft } = require('../platform/soft-failure');
 const providerLifecycleState = require('./provider-lifecycle-state');
 const financialState = require('./provider-financial-state');
 const referrals = require('../referrals');
@@ -29,8 +31,7 @@ async function getStripe() {
     const config = await providerSettings.get('stripe'), key = apiKeyFrom(config);
     if (!key) throw new Error('Stripe is not configured');
     if (!stripeClient || stripeClientKey !== key) {
-        const Stripe = require('stripe');
-        stripeClient = new Stripe(key, { apiVersion: '2026-06-24.dahlia', appInfo: { name: 'CAPTAiNFiN', version: '1.0.0' }, timeout: providerHttp.timeoutMs('stripe') });
+        stripeClient = stripeApi.createClient(key);
         stripeClientKey = key;
     }
     return stripeClient;
@@ -198,10 +199,7 @@ async function createCustomerPortal({customerId,returnUrl}) {
     const mapping=await lifecycle.findPaymentCustomer(customerId,'stripe');if(!mapping)throw new Error('No Stripe customer exists for this account');
     const stripe=await getStripe(),session=await stripe.billingPortal.sessions.create({customer:mapping.provider_customer_id,return_url:returnUrl});return{url:session.url};
 }
-function extractInvoiceSubscriptionId(invoice) {
-    const direct=typeof invoice?.subscription==='string'?invoice.subscription:invoice?.subscription?.id;if(direct)return direct;
-    const parent=invoice?.parent?.subscription_details?.subscription;return typeof parent==='string'?parent:parent?.id||null;
-}
+const extractInvoiceSubscriptionId=stripeApi.invoiceSubscriptionId;
 function terminalStripeStatus(status) {
     return providerLifecycleState.isTerminal('stripe',status);
 }
@@ -410,11 +408,11 @@ async function incidentContextForCharge(stripe,charge) {
         const pi=typeof paymentIntent==='object'?paymentIntent:await stripe.paymentIntents.retrieve(paymentIntentId);
         metadata={...(pi?.metadata||{}),...metadata};
     }
-    const invoiceRef=charge?.invoice||null,invoiceId=typeof invoiceRef==='string'?invoiceRef:invoiceRef?.id||null;
-    if(invoiceId){
-        const invoice=typeof invoiceRef==='object'?invoiceRef:await stripe.invoices.retrieve(invoiceId);
-        providerSubscriptionId=extractInvoiceSubscriptionId(invoice);
-    }
+    // A renewal carries no shop details of its own: its invoice is the only link back to the subscription being paid for.
+    // Without a known customer a failed lookup must reach the webhook retry; a one-time purchase already names its customer and must not wait for it.
+    const invoiceLookup=stripeApi.invoiceForCharge(stripe,charge);
+    const invoice=await(metadata.internal_customer_id?invoiceLookup.catch(soft('payments/stripe invoice of a known customer',()=>null)):invoiceLookup),invoiceId=invoice?.id||null;
+    if(invoice)providerSubscriptionId=extractInvoiceSubscriptionId(invoice);
     if(!providerSubscriptionId&&paymentIntentId)providerSubscriptionId=paymentIntentId;
     let identity=await incidents.identityFromMetadata(metadata);
     if(identity.scope==='unresolved'&&providerSubscriptionId)identity=await incidents.identityFromProviderSubscription('stripe',providerSubscriptionId);

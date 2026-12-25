@@ -44,6 +44,8 @@ async function targetServerForPlan(plan, targetServerId) {
     return candidates.find(server => same(server.id, targetServerId)) || null;
 }
 
+// A move that never got going (the app restarted, or it could not get hold of the customer in time) is released the same way as
+// one that stopped halfway: an open move blocks every later one for that customer.
 async function recoverStaleMigrations(customerId = null) {
     const params = [RUNNING_STALE_MINUTES];
     let customerFilter = '';
@@ -54,12 +56,14 @@ async function recoverStaleMigrations(customerId = null) {
     const result = await query(`
         UPDATE customer_server_migrations
         SET status='failed',
-            failure_stage='stale_running_recovered',
-            last_error=COALESCE(last_error,'Migration worker stopped while the migration was running. The stale operation was released for a safe retry.'),
+            failure_stage=CASE WHEN status='running' THEN 'stale_running_recovered' ELSE 'never_started' END,
+            last_error=COALESCE(last_error,CASE WHEN status='running'
+                THEN 'Migration worker stopped while the migration was running. The stale operation was released for a safe retry.'
+                ELSE 'The move never started. Nothing was changed, so it can be requested again.' END),
             detail=COALESCE(detail,'{}'::jsonb)||jsonb_build_object('staleRunningRecovered',TRUE,'recoveredAt',NOW()),
             completed_at=COALESCE(completed_at,NOW()),
             updated_at=NOW()
-        WHERE status='running'
+        WHERE status IN ('pending','running')
           AND updated_at<NOW()-make_interval(mins=>$1)
           ${customerFilter}
         RETURNING id,customer_id
@@ -310,10 +314,20 @@ async function executeMigrationUnlocked(migrationId) {
 async function executeMigration(migrationId) {
     const migration = await migrationForId(migrationId);
     if (!migration) throw new ServerMigrationError('MIGRATION_NOT_FOUND', 'Server migration not found.');
-    return reconciliationLock.withCustomerReconciliationLock(
-        migration.customer_id,
-        () => executeMigrationUnlocked(migrationId)
-    );
+    try {
+        return await reconciliationLock.withCustomerReconciliationLock(
+            migration.customer_id,
+            () => executeMigrationUnlocked(migrationId)
+        );
+    } catch (error) {
+        // Still pending means it never started (the customer was busy). Close it, or no other move could ever be made.
+        await query(`
+            UPDATE customer_server_migrations
+            SET status='failed',failure_stage='never_started',last_error=$2,completed_at=NOW(),updated_at=NOW()
+            WHERE id=$1 AND status='pending'
+        `, [migrationId, cleanError(error)]).catch(soft('jellyfin/server-migration close unstarted move'));
+        throw error;
+    }
 }
 
 async function rollbackMigrationUnlocked(migrationId, actorUserId) {

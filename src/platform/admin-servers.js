@@ -1,5 +1,6 @@
 'use strict';
 
+const { handleUnreadableValue } = require('./unreadable-request');
 const { soft, report, logText } = require('./soft-failure');
 const express = require('express');
 const { query, transaction } = require('../db');
@@ -280,6 +281,7 @@ function createAdminServersRouter() {
         try { const server=await serverDetail(req.params.serverId); if(!server)return res.status(404).send('Server not found'); const result=await registry.healthcheckServer(req.params.serverId); await query(`INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,'admin.server.healthcheck','jellyfin_server',$2,$3::jsonb)`,[req.session.authUserId,req.params.serverId,JSON.stringify({ok:result.ok,provider:result.provider||server.media_server_type,latencyMs:result.latencyMs})]); return res.redirect('/admin/servers?'+(result.ok?'message=':'error=')+encodeURIComponent(result.ok?`Server health check passed (${result.latencyMs} ms).`:'Server health check failed.')); }
         catch(error){return res.redirect('/admin/servers?error='+encodeURIComponent('Server health check could not be completed.'));}
     });
+    router.use('/admin/servers', handleUnreadableValue);
     router.use('/admin/servers', async (error,_req,res,_next) => { console.error('Admin servers route error:',error.message); await runtimeSettings.ensureLoaded().catch(()=>{}); return res.status(500).render('auth/message',{siteName:runtimeSettings.siteName(),title:'Servers unavailable',message:'Server administration could not be loaded safely.',link:'/admin',linkText:'Return to Administration'}); });
     return router;
 }

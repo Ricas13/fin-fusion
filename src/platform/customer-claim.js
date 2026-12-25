@@ -1,5 +1,6 @@
 'use strict';
 
+const { handleUnreadableValue } = require('./unreadable-request');
 const express = require('express');
 const csrf = require('../auth/csrf');
 const customerSession = require('../auth/customer-session');
@@ -198,6 +199,7 @@ function createCustomerClaimRouter() {
         }
     });
 
+    router.use('/claim', handleUnreadableValue);
     router.use('/claim', (error, _req, res, _next) => {
         const failure = publicError.present(error, {
             context: 'Customer claim request failed',

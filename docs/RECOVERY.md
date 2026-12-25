@@ -181,7 +181,7 @@ The explicit confirmation phrase is mandatory. The helper then:
 2. ensures PostgreSQL is healthy enough to receive the restore;
 3. stops the web application and all long-running worker writers;
 4. creates a new encrypted snapshot of the current database under `backups/pre-restore/`;
-5. runs the existing destructive restore tooling with the exclusive maintenance lock;
+5. replaces the database contents with the backup in one all-or-nothing step, under the exclusive maintenance lock. The backup may come from an older version of the shop. If the backup cannot be read or loaded completely, the current contents stay exactly as they were;
 6. reapplies migrations, isolated runtime database roles and administrator bootstrap;
 7. restarts the application and workers;
 8. waits for their health checks;

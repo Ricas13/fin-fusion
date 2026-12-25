@@ -1,5 +1,6 @@
 'use strict';
 
+const { handleUnreadableValue } = require('./unreadable-request');
 const express = require('express');
 const crypto = require('crypto');
 const { query } = require('../db');
@@ -190,9 +191,13 @@ function createAdminSecurityRouter() {
                 recoveryCodes: codes,
                 continueUrl: '/admin/security'
             });
-        } catch (error) { return next(error); }
+        } catch (error) {
+            if (error?.code === 'TWO_FACTOR_NOT_ENABLED') return res.redirect('/admin/security?error=' + encodeURIComponent(`${error.message}.`));
+            return next(error);
+        }
     });
 
+    router.use('/admin/security', handleUnreadableValue);
     router.use('/admin/security', (error, _req, res, _next) => {
         console.error('Admin security route error:', error.message);
         return res.status(500).render('auth/message', {

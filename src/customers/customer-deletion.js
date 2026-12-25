@@ -19,11 +19,14 @@ function pendingError(job,error){
   return out;
 }
 
-// Kept as a compatibility utility for callers that explicitly delete Jellyfin
-// identities. The hard-deletion saga below uses durable per-resource targets.
+// Deletes the customer's Jellyfin sign-ins only. Emby accounts and the hidden accounts Stremio plays through are separate services
+// and stay. The hard-deletion saga below uses durable per-resource targets instead.
 async function deleteJellyfinAccounts(customerId,{actorUserId=null,reason='Deleted by administrator',holdAccess=true,removeLocal=true,continueOnMissing=true}={}){
   if(holdAccess)await provisioning.holdAccess(customerId,'jellyfin_deleted',actorUserId);
-  const accounts=await query(`SELECT id,server_id,jellyfin_user_id,jellyfin_username FROM jellyfin_accounts WHERE customer_id=$1 ORDER BY created_at`,[customerId]);
+  const accounts=await query(`SELECT ja.id,ja.server_id,ja.jellyfin_user_id,ja.jellyfin_username
+    FROM jellyfin_accounts ja JOIN jellyfin_servers js ON js.id=ja.server_id
+    WHERE ja.customer_id=$1 AND ja.account_purpose='jellyfin' AND COALESCE(js.media_server_type,'jellyfin')='jellyfin'
+    ORDER BY ja.created_at`,[customerId]);
   const results=[];
   for(const account of accounts.rows){
     const label=account.jellyfin_username||account.jellyfin_user_id||String(account.id);

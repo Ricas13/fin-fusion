@@ -170,6 +170,19 @@ async function fairness() {
     assert.strictEqual((await waitlist.statusFor(second)).waiting, true);
     await waitlist.close(second, 'left');
 
+    // Someone who cannot be given a place must not hide one from everybody else, and gets their turn back once they can.
+    const [barred, paused, open] = [await customer('barred'), await customer('paused'), await customer('open')];
+    for (const id of [barred, paused, open]) await waitlist.join(id);
+    const barring = (await query(`INSERT INTO customer_bans(customer_id,reason) VALUES($1,'test') RETURNING id`, [barred])).rows[0];
+    await query('UPDATE customers SET access_paused_at=NOW() WHERE id=$1', [paused]);
+    assert.strictEqual(await waitlist.waitingCount(), 1, 'only customers who can be given a place are counted');
+    assert.strictEqual((await waitlist.statusFor(open)).position, 1);
+    assert.deepStrictEqual((await waitlist.queue()).map(row => row.customer_id), [open]);
+    await query('UPDATE customer_bans SET revoked_at=NOW() WHERE id=$1', [barring.id]);
+    await query('UPDATE customers SET access_paused_at=NULL WHERE id=$1', [paused]);
+    assert.deepStrictEqual((await waitlist.queue()).map(row => row.customer_id), [barred, paused, open], 'their turn is kept');
+    for (const id of [barred, paused, open]) await waitlist.close(id, 'left');
+
     // Bans hold for every spelling of the mailbox, and only while in force.
     const mailbox = unique('banned').replace(/[^a-z0-9]/gi, '').toLowerCase();
     const ban = (await query(`INSERT INTO customer_bans(normalized_email,reason,blocks_registration,blocks_service_access) VALUES($1,'test',TRUE,TRUE) RETURNING id`, [`${mailbox}@gmail.com`])).rows[0];

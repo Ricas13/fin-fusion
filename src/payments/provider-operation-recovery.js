@@ -1,12 +1,10 @@
 'use strict';
 
-const Stripe = require('stripe');
 const { query, transaction } = require('../db');
-const buildInfo = require('../build-info');
 const providerOps = require('./provider-operations');
 const providerSettings = require('./provider-settings');
 const providerPricing = require('./provider-plan-pricing');
-const providerHttp = require('./provider-http');
+const stripeApi = require('./stripe-api');
 const billingControl = require('./billing-control');
 const billingMode = require('./subscription-billing-mode');
 const planCapacity = require('../entitlements/plan-capacity');
@@ -39,7 +37,7 @@ async function stripeClient() {
   const cfg = await providerSettings.get('stripe');
   const key = cfg.restrictedKey || cfg.apiKey || '';
   if (!key) throw manual('Stripe is not configured, so the provider operation cannot be verified automatically.');
-  return new Stripe(key, { apiVersion:'2026-06-24.dahlia', appInfo:buildInfo.providerAppInfo(), timeout:providerHttp.timeoutMs('stripe') });
+  return stripeApi.createClient(key);
 }
 async function assertNewest(op, types) {
   const newer = await providerOps.newerOperation(op, { operationTypes:types });

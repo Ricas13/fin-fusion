@@ -151,12 +151,14 @@ bulkWorker.registerHandler('jellyfin_delete',async item=>{
 bulkWorker.registerHandler('migrate_server',async item=>{
   const actor=await actorFor(item),targetServerId=String(item.params?.serverId||'');
   if(!targetServerId)throw new Error('Target server is required');
-  const previous=await query(`SELECT id,status FROM customer_server_migrations WHERE customer_id=$1 AND target_server_id=$2 ORDER BY requested_at DESC NULLS LAST,created_at DESC NULLS LAST LIMIT 1`,[item.customer_id,targetServerId]).catch(soft('customers/operator-bulk-operations customer_server_migrations', ()=>({rows:[]})));
-  const existing=previous.rows[0];
-  if(existing?.status==='succeeded')return {migrationId:existing.id,status:'succeeded',reused:true};
-  let migration;
-  if(existing?.status==='pending')migration=existing;
-  else migration=await serverMigration.createMigration(item.customer_id,targetServerId,actor);
+  // A retried item continues the move it already requested, and one whose customer is already there has nothing left to do.
+  let migration=(await query(`SELECT id FROM customer_server_migrations WHERE customer_id=$1 AND target_server_id=$2 AND status='pending' ORDER BY requested_at DESC LIMIT 1`,[item.customer_id,targetServerId])).rows[0];
+  try{
+    if(!migration)migration=await serverMigration.createMigration(item.customer_id,targetServerId,actor);
+  }catch(error){
+    if(error?.code==='SAME_SERVER')return {targetServerId,status:'succeeded',alreadyThere:true};
+    throw error;
+  }
   const result=await serverMigration.executeMigration(migration.id);
   await audit('admin.bulk.server_migration',item.customer_id,actor,{migrationId:migration.id,targetServerId,status:result?.status||'succeeded'});
   return {migrationId:migration.id,targetServerId,status:result?.status||'succeeded'};

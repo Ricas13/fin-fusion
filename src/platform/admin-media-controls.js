@@ -1,5 +1,6 @@
 'use strict';
 
+const { handleUnreadableValue } = require('./unreadable-request');
 const express = require('express');
 const { getPool, query, transaction } = require('../db');
 const csrf = require('../auth/csrf');
@@ -298,6 +299,7 @@ function createAdminMediaControlsRouter() {
 
   router.get(`/admin/media-controls/server/:serverId(${UUID})/state`, readLimit, async (req, res, next) => {
     try {
+      if (!(await serverInfo(req.params.serverId))) return res.status(404).json({ error: 'Server not found.' });
       const state = await activeManagedSessions(req.params.serverId);
       return res.json({
         server: state.server,
@@ -352,6 +354,7 @@ function createAdminMediaControlsRouter() {
     }
   });
 
+  router.use('/admin/media-controls', handleUnreadableValue);
   router.use('/admin/media-controls', (_error, _req, res, _next) => {
     console.error('Admin media controls request failed.');
     if (res.headersSent) return;

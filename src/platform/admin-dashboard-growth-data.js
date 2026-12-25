@@ -102,18 +102,20 @@ async function growthMovement(range) {
           COALESCE(SUM(delta) OVER(PARTITION BY customer_id ORDER BY occurred_at ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) before_count,
           SUM(delta) OVER(PARTITION BY customer_id ORDER BY occurred_at ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) after_count
         FROM event_points
-      ), transitions AS (
+      ), changes AS (
         SELECT customer_id,occurred_at,
           CASE WHEN before_count=0 AND after_count>0 THEN 'activation'
                WHEN before_count>0 AND after_count=0 THEN 'churn' END transition
         FROM states
         WHERE (before_count=0 AND after_count>0) OR (before_count>0 AND after_count=0)
-      ), first_activation AS (
-        SELECT customer_id,MIN(occurred_at) first_at FROM transitions WHERE transition='activation' GROUP BY customer_id
+      ), transitions AS (
+        SELECT customer_id,occurred_at,transition,
+          MIN(occurred_at) FILTER(WHERE transition='activation') OVER(PARTITION BY customer_id) first_at
+        FROM changes
       )
       SELECT date_trunc('${grain}',t.occurred_at) bucket,
-        COUNT(*) FILTER(WHERE t.transition='activation' AND t.occurred_at=f.first_at)::int new_customers,
-        COUNT(*) FILTER(WHERE t.transition='activation' AND t.occurred_at<>f.first_at)::int reactivations,
+        COUNT(*) FILTER(WHERE t.transition='activation' AND t.occurred_at=t.first_at)::int new_customers,
+        COUNT(*) FILTER(WHERE t.transition='activation' AND t.occurred_at<>t.first_at)::int reactivations,
         COUNT(*) FILTER(WHERE t.transition='churn')::int churned,
         COUNT(DISTINCT t.customer_id) FILTER(
           WHERE t.transition='churn'
@@ -124,8 +126,8 @@ async function growthMovement(range) {
                 AND pi.access_end>GREATEST(date_trunc('${grain}',t.occurred_at),$1::timestamptz)
             )
         )::int opening_churned
-      FROM transitions t JOIN first_activation f USING(customer_id)
-      WHERE t.occurred_at>=$1 AND t.occurred_at<$2
+      FROM transitions t
+      WHERE t.first_at IS NOT NULL AND t.occurred_at>=$1 AND t.occurred_at<$2
       GROUP BY 1 ORDER BY 1`,[range.start,range.end])
   ]);
   let active=Number(baselineResult.rows[0]?.active||0);

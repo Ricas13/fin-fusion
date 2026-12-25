@@ -4,6 +4,12 @@ const { query } = require('../db');
 
 const RETRY_MINUTES = 15;
 
+// Who is really in the queue: a place is only held for, and offered to, someone who can be given it. A banned or paused customer
+// keeps their entry (and their turn) but must not hide an open place from everybody else.
+const inQueue = entry => `${entry}.closed_at IS NULL
+          AND EXISTS(SELECT 1 FROM customers waiting WHERE waiting.id=${entry}.customer_id AND waiting.access_paused_at IS NULL)
+          AND NOT EXISTS(SELECT 1 FROM customer_bans ban WHERE ban.customer_id=${entry}.customer_id AND ban.revoked_at IS NULL)`;
+
 function exposed(message, code) {
     const error = new Error(message);
     error.code = code;
@@ -13,7 +19,7 @@ function exposed(message, code) {
 }
 
 async function waitingCount(db = query) {
-    return Number((await db('SELECT COUNT(*)::int AS waiting FROM free_server_waitlist WHERE closed_at IS NULL')).rows[0]?.waiting || 0);
+    return Number((await db(`SELECT COUNT(*)::int AS waiting FROM free_server_waitlist w WHERE ${inQueue('w')}`)).rows[0]?.waiting || 0);
 }
 
 // Everything a page needs to offer the right next step on the Free Server card.
@@ -22,7 +28,7 @@ async function statusFor(customerId, db = query) {
     const entry = (await db(`
         SELECT mine.joined_at,
                (SELECT COUNT(*)::int FROM free_server_waitlist other
-                WHERE other.closed_at IS NULL AND (other.joined_at,other.id)<=(mine.joined_at,mine.id)) AS position
+                WHERE other.id=mine.id OR (${inQueue('other')} AND (other.joined_at,other.id)<(mine.joined_at,mine.id))) AS position
         FROM free_server_waitlist mine WHERE mine.customer_id=$1 AND mine.closed_at IS NULL
     `, [customerId])).rows[0] || null;
     const reclaim = await require('./free-reclaim').status(customerId, { db });
@@ -70,9 +76,8 @@ async function promote({ limit = 25, claim = null, openPlaces = null, notify = n
     let open = await placesOpen();
     if (open <= 0) return summary;
     const rows = (await query(`
-        SELECT w.id,w.customer_id FROM free_server_waitlist w JOIN customers c ON c.id=w.customer_id
-        WHERE w.closed_at IS NULL AND w.next_attempt_at<=NOW() AND c.access_paused_at IS NULL
-          AND NOT EXISTS(SELECT 1 FROM customer_bans b WHERE b.customer_id=w.customer_id AND b.revoked_at IS NULL)
+        SELECT w.id,w.customer_id FROM free_server_waitlist w
+        WHERE ${inQueue('w')} AND w.next_attempt_at<=NOW()
         ORDER BY w.joined_at,w.id LIMIT $1
     `, [Math.max(1, Math.min(200, Number(limit) || 25))])).rows;
     for (const row of rows) {
@@ -106,7 +111,7 @@ async function queue(limit = 20) {
     return (await query(`
         SELECT w.customer_id,w.joined_at,w.last_error,COALESCE(NULLIF(c.display_name,''),u.username,c.email,'Customer') AS customer_name
         FROM free_server_waitlist w JOIN customers c ON c.id=w.customer_id LEFT JOIN app_users u ON u.id=c.user_id
-        WHERE w.closed_at IS NULL ORDER BY w.joined_at,w.id LIMIT $1
+        WHERE ${inQueue('w')} ORDER BY w.joined_at,w.id LIMIT $1
     `, [limit])).rows;
 }
 

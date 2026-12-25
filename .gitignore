@@ -44,3 +44,5 @@ expired-check-result.txt
 
 # Local Playwright test artifacts (screenshots, traces)
 test-results/
+# Written by scripts/run-check-suite.js when a check fails
+.check-failure.txt

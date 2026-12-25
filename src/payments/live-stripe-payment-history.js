@@ -1,10 +1,10 @@
 'use strict';
 
-const Stripe = require('stripe');
 const { query } = require('../db');
 const providerSettings = require('./provider-settings');
-const providerHttp = require('./provider-http');
+const stripeApi = require('./stripe-api');
 const financialState = require('./provider-financial-state');
+const { soft } = require('../platform/soft-failure');
 
 const DEFAULT_HOURS = 24 * 7;
 const MAX_HOURS = 24 * 30;
@@ -14,7 +14,7 @@ const MIN_SYNC_INTERVAL_MS = 60 * 1000;
 let lastSyncAt = 0;
 let inFlight = null;
 
-function objectId(value) { return typeof value === 'string' ? value : value?.id || null; }
+const { objectId } = stripeApi;
 function positiveInteger(value) {
     if (value == null || value === '') return null;
     const n = Number(value);
@@ -36,9 +36,7 @@ function invoiceReference(charge) { return objectId(charge?.invoice); }
 
 async function resolveCustomerId(charge) {
     const metadata=mergedMetadata(charge);
-    const invoice=charge?.invoice&&typeof charge.invoice==='object'?charge.invoice:null;
-    const subscriptionRef=invoice?.parent?.subscription_details?.subscription;
-    const subscriptionId=objectId(subscriptionRef);
+    const subscriptionId=stripeApi.invoiceSubscriptionId(charge?.invoice);
     return financialState.resolveCustomerId({
         provider:'stripe',
         internalCustomerId:metadata.internal_customer_id,
@@ -50,6 +48,18 @@ async function resolveCustomerId(charge) {
         providerReferences:[subscriptionId,invoiceReference(charge)],
         email:charge?.billing_details?.email||null
     });
+}
+
+// Which invoice each recent payment settled. The books are kept from the payment itself, so if Stripe will not answer this the
+// payments are still recorded: `null` means the answer is unavailable, and nothing is then asked again payment by payment.
+async function recentInvoices(stripe, since) {
+    return stripeApi.invoicesByPaymentIntent(stripe, since).catch(soft('payments/live-stripe-payment-history invoice list', () => null));
+}
+async function withKnownInvoice(stripe, charge, invoices) {
+    const known = stripeApi.withInvoice(charge, invoices);
+    if (!invoices || known.invoice || mergedMetadata(charge).internal_customer_id) return known;
+    const invoice = await stripeApi.invoiceForCharge(stripe, charge).catch(soft('payments/live-stripe-payment-history invoice', () => null));
+    return invoice ? { ...charge, invoice } : charge;
 }
 
 async function expandedBalanceTransaction(stripe, charge) {
@@ -192,7 +202,7 @@ async function upsertRefund(stripe, charge, refund, {customerId=null}={}) {
     return{skipped:false,id:row.provider_transaction_id,customerId:row.customer_id||values.customerId};
 }
 
-async function syncRecentRefunds(stripe,since){
+async function syncRecentRefunds(stripe,since,invoices=null){
     let startingAfter=null,pages=0,seen=0,recorded=0,skipped=0;
     while(true){
       const response=await stripe.refunds.list({
@@ -206,10 +216,10 @@ async function syncRecentRefunds(stripe,since){
         if(String(refund?.status||'').toLowerCase()!=='succeeded'){skipped+=1;continue;}
         let charge=refund?.charge||null;
         if(typeof charge==='string'){
-          charge=await stripe.charges.retrieve(charge,{expand:['payment_intent','invoice']});
+          charge=await stripe.charges.retrieve(charge,{expand:['payment_intent']});
         }
         if(!charge?.id){skipped+=1;continue;}
-        const out=await upsertRefund(stripe,charge,refund);
+        const out=await upsertRefund(stripe,await withKnownInvoice(stripe,charge,invoices),refund);
         if(out.skipped)skipped+=1;else recorded+=1;
       }
       pages+=1;
@@ -227,23 +237,20 @@ async function runSync({ hours = DEFAULT_HOURS } = {}) {
     const config = await providerSettings.get('stripe');
     const key = config?.restrictedKey || config?.apiKey || '';
     if (!key) return { configured: false, seen: 0, recorded: 0, skipped: 0, hours: boundedHours };
-    const stripe = new Stripe(key, {
-        apiVersion: '2026-06-24.dahlia',
-        appInfo: { name: 'CAPTAiNFiN', version: '1.0.0' },
-        timeout: providerHttp.timeoutMs('stripe')
-    });
+    const stripe = stripeApi.createClient(key);
     const since = Math.floor((Date.now() - boundedHours * 60 * 60 * 1000) / 1000);
+    const invoices = await recentInvoices(stripe, since);
     let startingAfter = null, pages = 0, seen = 0, recorded = 0, skipped = 0;
     while (true) {
         const response = await stripe.charges.list({
             limit: 100,
             created: { gte: since },
-            expand: ['data.balance_transaction','data.payment_intent','data.invoice'],
+            expand: ['data.balance_transaction','data.payment_intent'],
             ...(startingAfter ? { starting_after: startingAfter } : {})
         });
         for (const charge of response.data || []) {
             seen += 1;
-            const out = await upsertCharge(stripe, charge);
+            const out = await upsertCharge(stripe, await withKnownInvoice(stripe, charge, invoices));
             if (out.skipped) skipped += 1; else recorded += 1;
         }
         pages += 1;
@@ -253,7 +260,7 @@ async function runSync({ hours = DEFAULT_HOURS } = {}) {
         if (!last?.id) throw new Error('Stripe payment-history sync could not continue pagination safely.');
         startingAfter = last.id;
     }
-    const refunds=await syncRecentRefunds(stripe,since);
+    const refunds=await syncRecentRefunds(stripe,since,invoices);
     return {
         configured:true,seen,recorded,skipped,hours:boundedHours,
         refundSeen:refunds.seen,refundRecorded:refunds.recorded,refundSkipped:refunds.skipped

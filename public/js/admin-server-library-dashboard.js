@@ -122,6 +122,7 @@
     }
 
     async function refreshServerRows() {
+        if (document.hidden) return;
         const roots = new Map(Array.from(document.querySelectorAll('[data-server-id]')).map(root => [String(root.dataset.serverId), root]));
         if (!roots.size) return;
         try {

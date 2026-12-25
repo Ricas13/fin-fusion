@@ -30,7 +30,7 @@ async function identity(adminUserId){
 }
 async function audit(adminUserId,channel,ok,error=null){
   await query(`INSERT INTO audit_log(actor_user_id,action,entity_type,entity_id,metadata)
-    VALUES($1,'admin.notifications.personal.test','app_user',$1,$2::jsonb)`,[
+    VALUES($1::uuid,'admin.notifications.personal.test','app_user',$1::uuid::text,$2::jsonb)`,[
       adminUserId,
       JSON.stringify({channel,ok,error:error?String(error).slice(0,300):null})
     ]).catch(soft('platform/admin-personal-notification-tests audit_log'));

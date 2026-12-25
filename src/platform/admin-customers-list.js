@@ -259,47 +259,50 @@ function readinessRow(label,value,total,tone='good'){return `<div class="custome
 function accessSupportPanel(summary,supportCount,total){return `<article class="customerInsight customerReadiness"><div class="customerInsightHead"><div><h3><span class="customerInsightIcon blue">⚙</span> Access & support</h3><p>Activation, service readiness and support.</p></div></div><div class="customerReadinessRows">${readinessRow('Activated & ready',summary.ready_access||0,total,'good')}${readinessRow('Pending activation',summary.provisioning_pending||0,total,'blue')}${readinessRow('Missing Jellyfin access',summary.missing_jellyfin||0,total,'bad')}${readinessRow('Support requests',supportCount||0,total,'warn')}</div></article>`}
 async function customerOverview(){
     const [summary,plans,support]=await Promise.all([
-        query(`SELECT
+        // Who has access is worked out once and reused by every count below.
+        query(`WITH ent AS MATERIALIZED (
+                SELECT customer_id,plan_id,status,blocked,COALESCE(NULLIF(service_type_snapshot,''),service_type,'jellyfin') service
+                FROM effective_customer_entitlements
+            ), media AS MATERIALIZED (
+                SELECT DISTINCT customer_id FROM jellyfin_accounts WHERE account_purpose='jellyfin'
+            )
+            SELECT
             (SELECT COUNT(*)::int FROM customers) total,
             (SELECT COUNT(*)::int FROM customers WHERE created_at>=NOW()-INTERVAL '30 days') new_30d,
             (SELECT COUNT(DISTINCT customer_id)::int FROM playback_history WHERE customer_id IS NOT NULL AND started_at>=NOW()-INTERVAL '30 days') active_30d,
-            (SELECT COUNT(DISTINCT customer_id)::int FROM effective_customer_entitlements WHERE COALESCE(blocked,FALSE)=FALSE) active_access,
-            (SELECT COUNT(DISTINCT e.customer_id)::int FROM effective_customer_entitlements e
+            (SELECT COUNT(DISTINCT customer_id)::int FROM ent WHERE COALESCE(blocked,FALSE)=FALSE) active_access,
+            (SELECT COUNT(DISTINCT e.customer_id)::int FROM ent e
                 WHERE COALESCE(e.blocked,FALSE)=FALSE
-                  AND (COALESCE(NULLIF(e.service_type_snapshot,''),e.service_type,'jellyfin') NOT IN ('jellyfin','bundle')
-                   OR EXISTS(SELECT 1 FROM jellyfin_accounts ja WHERE ja.customer_id=e.customer_id AND ja.account_purpose='jellyfin'))) ready_access,
-            (SELECT COUNT(DISTINCT e.customer_id)::int FROM effective_customer_entitlements e
+                  AND (e.service NOT IN ('jellyfin','bundle')
+                   OR EXISTS(SELECT 1 FROM media ja WHERE ja.customer_id=e.customer_id))) ready_access,
+            (SELECT COUNT(DISTINCT e.customer_id)::int FROM ent e
                 WHERE COALESCE(e.blocked,FALSE)=FALSE
-                  AND COALESCE(NULLIF(e.service_type_snapshot,''),e.service_type,'jellyfin') IN ('jellyfin','bundle')
-                  AND NOT EXISTS(SELECT 1 FROM jellyfin_accounts ja WHERE ja.customer_id=e.customer_id AND ja.account_purpose='jellyfin')) missing_jellyfin,
-            (SELECT COUNT(DISTINCT e.customer_id)::int FROM effective_customer_entitlements e
+                  AND e.service IN ('jellyfin','bundle')
+                  AND NOT EXISTS(SELECT 1 FROM media ja WHERE ja.customer_id=e.customer_id)) missing_jellyfin,
+            (SELECT COUNT(DISTINCT e.customer_id)::int FROM ent e
                 WHERE COALESCE(e.blocked,FALSE)=FALSE
-                  AND COALESCE(NULLIF(e.service_type_snapshot,''),e.service_type,'jellyfin') IN ('jellyfin','bundle')
-                  AND NOT EXISTS(SELECT 1 FROM jellyfin_accounts ja WHERE ja.customer_id=e.customer_id AND ja.account_purpose='jellyfin')
+                  AND e.service IN ('jellyfin','bundle')
+                  AND NOT EXISTS(SELECT 1 FROM media ja WHERE ja.customer_id=e.customer_id)
                   AND EXISTS(SELECT 1 FROM customer_provisioning_state cps WHERE cps.customer_id=e.customer_id AND cps.status IN('pending','running'))) provisioning_pending,
-            (SELECT COUNT(DISTINCT c.id)::int FROM customers c
+            (SELECT COUNT(*)::int FROM customers c
                 LEFT JOIN app_users au ON au.id=c.user_id
                 WHERE COALESCE(au.active,TRUE)=TRUE
-                  AND (EXISTS(SELECT 1 FROM effective_customer_entitlements e
-                       WHERE e.customer_id=c.id AND COALESCE(e.blocked,FALSE)=FALSE AND e.status='past_due')
-                   OR EXISTS(SELECT 1 FROM effective_customer_entitlements e
-                       WHERE e.customer_id=c.id
-                         AND COALESCE(e.blocked,FALSE)=FALSE
-                         AND COALESCE(NULLIF(e.service_type_snapshot,''),e.service_type,'jellyfin') IN ('jellyfin','bundle')
+                  AND (c.id IN (SELECT e.customer_id FROM ent e WHERE COALESCE(e.blocked,FALSE)=FALSE AND e.status='past_due')
+                   OR c.id IN (SELECT e.customer_id FROM ent e
+                       WHERE COALESCE(e.blocked,FALSE)=FALSE
+                         AND e.service IN ('jellyfin','bundle')
                          AND NOT EXISTS(SELECT 1 FROM plans p_attention WHERE p_attention.id=e.plan_id AND COALESCE(p_attention.is_free_tier,FALSE)=TRUE)
-                         AND NOT EXISTS(SELECT 1 FROM jellyfin_accounts ja WHERE ja.customer_id=c.id AND ja.account_purpose='jellyfin')
-                         AND NOT EXISTS(SELECT 1 FROM customer_provisioning_state cps WHERE cps.customer_id=c.id AND cps.status IN('pending','running')))
-                   OR EXISTS(SELECT 1 FROM effective_customer_entitlements e
-                       WHERE e.customer_id=c.id
-                         AND COALESCE(e.blocked,FALSE)=FALSE
-                         AND COALESCE(NULLIF(e.service_type_snapshot,''),e.service_type,'jellyfin') IN ('jellyfin','bundle')
-                         AND EXISTS(SELECT 1 FROM jellyfin_accounts ja WHERE ja.customer_id=c.id AND ja.account_purpose='jellyfin')
-                         AND EXISTS(SELECT 1 FROM jellyfin_accounts ja2 JOIN jellyfin_policy_reconciliation jpr ON jpr.jellyfin_account_id=ja2.id WHERE ja2.customer_id=c.id AND ja2.account_purpose='jellyfin' AND jpr.status='failed'))
-                   OR (NOT EXISTS(SELECT 1 FROM effective_customer_entitlements e WHERE e.customer_id=c.id AND COALESCE(e.blocked,FALSE)=FALSE)
-                       AND EXISTS(SELECT 1 FROM jellyfin_accounts ja WHERE ja.customer_id=c.id AND ja.account_purpose='jellyfin')))) attention,
-            (SELECT COUNT(*)::int FROM effective_customer_entitlements e JOIN plans p ON p.id=e.plan_id WHERE p.billing_interval='trial' OR e.status='trialing') trials,
-            (SELECT COUNT(*)::int FROM effective_customer_entitlements e JOIN plans p ON p.id=e.plan_id WHERE COALESCE(p.is_free_tier,FALSE)=TRUE OR COALESCE(p.price_minor,0)=0) free,
-            (SELECT COUNT(*)::int FROM effective_customer_entitlements e JOIN plans p ON p.id=e.plan_id WHERE COALESCE(p.is_free_tier,FALSE)=FALSE AND COALESCE(p.price_minor,0)>0) paid,
+                         AND NOT EXISTS(SELECT 1 FROM media ja WHERE ja.customer_id=e.customer_id)
+                         AND NOT EXISTS(SELECT 1 FROM customer_provisioning_state cps WHERE cps.customer_id=e.customer_id AND cps.status IN('pending','running')))
+                   OR c.id IN (SELECT e.customer_id FROM ent e
+                       JOIN jellyfin_accounts ja ON ja.customer_id=e.customer_id AND ja.account_purpose='jellyfin'
+                       JOIN jellyfin_policy_reconciliation jpr ON jpr.jellyfin_account_id=ja.id AND jpr.status='failed'
+                       WHERE COALESCE(e.blocked,FALSE)=FALSE AND e.service IN ('jellyfin','bundle'))
+                   OR (c.id IN (SELECT ja.customer_id FROM media ja)
+                       AND c.id NOT IN (SELECT e.customer_id FROM ent e WHERE COALESCE(e.blocked,FALSE)=FALSE)))) attention,
+            (SELECT COUNT(*)::int FROM ent e JOIN plans p ON p.id=e.plan_id WHERE p.billing_interval='trial' OR e.status='trialing') trials,
+            (SELECT COUNT(*)::int FROM ent e JOIN plans p ON p.id=e.plan_id WHERE COALESCE(p.is_free_tier,FALSE)=TRUE OR COALESCE(p.price_minor,0)=0) free,
+            (SELECT COUNT(*)::int FROM ent e JOIN plans p ON p.id=e.plan_id WHERE COALESCE(p.is_free_tier,FALSE)=FALSE AND COALESCE(p.price_minor,0)>0) paid,
             (SELECT COUNT(*)::int FROM customers c WHERE NOT EXISTS(SELECT 1 FROM subscriptions s WHERE s.customer_id=c.id)) no_plan
         `).catch(soft('platform/admin-customers-list customers', ()=>({rows:[{}]}))),
         query(`SELECT p.name name,COUNT(DISTINCT e.customer_id)::int count
@@ -350,4 +353,4 @@ async function markCustomersSeen(req,seenThrough){if(!seenThrough)return null;tr
 function createAdminCustomersListRouter(){
     const r=express.Router();r.use('/admin/users',gate,noStore);r.get('/admin/users',async(req,res,next)=>{try{const seenThrough=await captureCustomersSeenThrough();const html=await listPage(req);await markCustomersSeen(req,seenThrough);return res.send(html)}catch(e){next(e)}});r.get('/admin/users/export',async(req,res,next)=>{try{const filters=parseFilters(req.query),rows=await customerFilters.exportRows(filters,null);return sendCsv(res,'customers.csv',[{key:'display_name',label:'Name'},{key:'login_username',label:'Username'},{key:'email',label:'Email'},{key:'plan_name',label:'Plan'},{key:'subscription_status',label:'Status'},{key:'service_type',label:'Service'},{label:'Expires',value:x=>x.access_expires_at||x.current_period_end||''},{key:'server_names',label:'Server'},{key:'last_activity_at',label:'Last activity'}],rows)}catch(e){next(e)}});return r;
 }
-module.exports={createAdminCustomersListRouter,parseFilters,queryStringFor,filterHiddenFields,sortHeader,operatorAttentionRow,rowState};
+module.exports={createAdminCustomersListRouter,customerOverview,parseFilters,queryStringFor,filterHiddenFields,sortHeader,operatorAttentionRow,rowState};

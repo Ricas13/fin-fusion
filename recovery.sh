@@ -11,7 +11,12 @@ RESTORE_ACTIVE=0
 SERVICES_STOPPED=0
 
 log() { printf '\n==> %s\n' "$*"; }
-fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
+# Plain `exit` does not run the ERR trap: once a restore is under way, a failed check must still explain what state it left.
+fail() {
+  printf '\nERROR: %s\n' "$*" >&2
+  if [[ "$RESTORE_ACTIVE" == 1 ]]; then on_error 1; fi
+  exit 1
+}
 
 usage() {
   cat <<'EOF'
@@ -40,7 +45,7 @@ EOF
 }
 
 on_error() {
-  local rc=$?
+  local rc="${1:-$?}"
   if [[ "$RESTORE_ACTIVE" == 1 ]]; then
     printf '\nRecovery failed (exit %s).\n' "$rc" >&2
     if [[ "$SERVICES_STOPPED" == 1 ]]; then

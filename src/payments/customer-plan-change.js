@@ -1,13 +1,12 @@
 'use strict';
 
 const { soft } = require('../platform/soft-failure');
-const Stripe=require('stripe');
 const {query,transaction}=require('../db');
 const providerPricing=require('./provider-plan-pricing');
 const accessVariants=require('./stream-variants');
 const billingControl=require('./billing-control');
 const providerSettings=require('./provider-settings');
-const providerHttp=require('./provider-http');
+const stripeApi=require('./stripe-api');
 const billingMode=require('./subscription-billing-mode');
 const entitlement=require('../entitlements/subscription-state');
 const planCapacity=require('../entitlements/plan-capacity');
@@ -21,7 +20,7 @@ const reconciliationLock=require('../jellyfin/reconciliation-lock');
 
 function planChangeRefusal(message){const error=new Error(message);error.planChangeRefusal=true;return error;}
 function scheduleTargetPrice(schedule){let target=null;for(const phase of schedule?.phases||[])for(const item of phase?.items||[]){const price=typeof item?.price==='string'?item.price:item?.price?.id;if(price)target=price;}return target;}
-async function stripeClient(){const cfg=await providerSettings.get('stripe');const key=cfg.restrictedKey||cfg.apiKey||'';if(!key)throw planChangeRefusal('Stripe is not configured.');return new Stripe(key,{apiVersion:'2026-06-24.dahlia',appInfo:{name:'CAPTAiNFiN',version:'1.4.0'},timeout:providerHttp.timeoutMs('stripe')});}
+async function stripeClient(){const cfg=await providerSettings.get('stripe');const key=cfg.restrictedKey||cfg.apiKey||'';if(!key)throw planChangeRefusal('Stripe is not configured.');return stripeApi.createClient(key);}
 function monthlyValue(plan){const price=Number(plan?.price_minor_snapshot??plan?.price_minor??0),interval=String(plan?.billing_interval_snapshot||plan?.billing_interval||''),days=Math.max(1,Number(plan?.duration_days_snapshot??plan?.duration_days??30));if(interval==='month')return price;if(interval==='6_months')return price/6;if(interval==='year')return price/12;return price*30.4375/days;}
 const STRIPE_CURRENCY_REAUTHORIZE='Stripe requires a new checkout to change billing currency. Stop automatic renewal first; your existing paid access stays available until its paid-through date. Then select your new currency and plan.';
 function stripeChangeTiming(current,target,timing='auto'){
