@@ -257,6 +257,7 @@ module.exports = {
       "node scripts/bulk-extend-refund-termination-safety-db-smoke.js",
       "node scripts/free-account-lane-adoption-history-db-smoke.js",
       "node scripts/free-playback-precision-db-smoke.js",
+      "node scripts/free-usage-period-db-smoke.js",
       "node scripts/renewal-grace-db-smoke.js",
       "node scripts/transactional-email-smoke.js",
       "node scripts/automatic-free-downgrade-retry-db-smoke.js",

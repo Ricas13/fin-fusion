@@ -83,7 +83,7 @@
           <div><strong><%= freeHealth.tone==='good'?'Meeting usage rules':'Free Server usage rules' %></strong><small><%= freeHealth.rulesText %></small></div>
         </div>
         <div class="freeWatchProgress">
-          <% if(minimumMinutes>0){ %><div class="freeWatchRing" style="--watch-progress:<%= watchProgress %>%" aria-hidden="true"><span><%= watchedMinutes>=minimumMinutes?'✓':watchedMinutes %></span></div><div><strong><%= watchedMinutes %> / <%= minimumMinutes %> minutes</strong><small>Current <%= Number(freeHealth.playbackWindowDays)||7 %>-day window</small></div>
+          <% if(minimumMinutes>0){ %><div class="freeWatchRing" style="--watch-progress:<%= watchProgress %>%" aria-hidden="true"><span><%= watchedMinutes>=minimumMinutes?'✓':watchedMinutes %></span></div><div><strong><%= watchedMinutes %> / <%= minimumMinutes %> minutes</strong><small><% if(freeHealth.activated&&freeHealth.removalAt){ %><%= freeHealth.minimumMet?'Next period starts':'Watch by' %> <%= formatDateTime(freeHealth.removalAt) %> UTC<% } else { %>Current <%= Number(freeHealth.playbackWindowDays)||7 %>-day period<% } %></small></div>
           <% } else { %><div class="freeWatchRing" style="--watch-progress:100%" aria-hidden="true"><span>✓</span></div><div><strong><%= freeHealth.tone==='good'?'Within limits':'Needs attention' %></strong><small><% if(freeHealth.removalAt){ %>Next threshold <%= formatDateTime(freeHealth.removalAt) %><% } else { %>Activity policy status<% } %></small></div><% } %>
         </div>
       </section>

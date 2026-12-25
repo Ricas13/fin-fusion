@@ -24,13 +24,12 @@ assert.doesNotMatch(view,/underlying Free Server entitlement is retained/i,'My A
 assert.match(view,/class="freeWatchLabel">Free Server activity requirement</,'Free Server access must identify the activity requirement explicitly');
 assert.match(route,/Only playback through your Free Server access counts; playback through paid\/Premium access does not count toward this requirement\./,'My Access must explicitly say paid/Premium access does not satisfy Free retention');
 assert.match(view,/freeAccessHealth--<%= freeHealth\.tone %>/,'My Access styling must be driven by shared Free Server health state');
-assert.match(view,/Current <%= Number\(freeHealth\.playbackWindowDays\)\|\|7 %>-day window/,'Free Server watch status must show the current rolling window');
+assert.match(view,/freeHealth\.minimumMet\?'Next period starts':'Watch by' %> <%= formatDateTime\(freeHealth\.removalAt\)/,'Free Server watch status must show the exact date the minutes are needed by');
 
-assert.match(route,/const missedFirstPlaybackDeadline=Boolean\(firstPlayback&&status\.firstPlaybackOnTime===false\)/,'My Access must distinguish late playback from valid activation');
-assert.match(route,/const activated=Boolean\(!missedFirstPlaybackDeadline&&\(firstPlayback\|\|status\.hasPlayback\|\|status\.currentlyPlaying\)\)/,'activation must come from on-time playback, never login/browse activity');
-assert.match(route,/label:missedFirstPlaybackDeadline\?'First-play deadline missed':'Play something to activate'/,'pre-activation status must distinguish a still-actionable place from a missed first-play deadline');
-assert.match(route,/const minimumMet=playbackMinutes>=minimumPlaybackMinutes/,'post-activation health must depend only on rolling watched minutes');
-assert.match(route,/const tone=minimumMet\?'good':'bad'/,'there must be no invented third/yellow activity rule');
+assert.doesNotMatch(route,/missedFirstPlaybackDeadline|firstPlaybackOnTime/,'someone who is watching must never be told they missed the first-play deadline');
+assert.match(route,/const activated=Boolean\(firstPlayback\|\|status\.hasPlayback\|\|status\.currentlyPlaying\)/,'activation must come from playback, never login/browse activity');
+assert.match(route,/const minimumMet=playbackMinutes>=minimumPlaybackMinutes/,'post-activation health must depend only on watched minutes');
+assert.match(route,/const tone=minimumMet\?'good':urgent\?'bad':'warn'/,'a period with days left to watch is a reminder, not an alarm');
 assert.doesNotMatch(route,/activityReference=inactiveReference\|\|lastActivity\|\|lastPlayback/,'Jellyfin login/activity must not affect retention health');
 assert.doesNotMatch(route,/noPlaybackDays/,'My Access must not expose the retired login/activity rule');
 
@@ -63,15 +62,16 @@ const lateFirst=freeAccessHealth({
   allocationStartAt:'2026-09-05T12:00:00.000Z',
   firstPlaybackAt:'2026-09-08T12:00:01.000Z',
   hasPlayback:true,
-  firstPlaybackOnTime:false,
   playbackMinutes:10,
   currentlyPlaying:false,
   enforcementReady:true,
-  eligible:true
+  usageDeadlineAt:'2026-09-15T12:00:01.000Z',
+  eligible:false
 },{now:Date.parse('2026-09-08T12:10:00.000Z')});
-assert.equal(lateFirst.activated,false,'late playback must not be presented as a valid activation');
-assert.equal(lateFirst.label,'First-play deadline missed');
-assert.match(lateFirst.detail,/after the activation deadline/i);
+assert.equal(lateFirst.activated,true,'a late first play still activates the place');
+assert.equal(lateFirst.tone,'warn','ten minutes with a week left is a reminder');
+assert.equal(lateFirst.removalAt.toISOString(),'2026-09-15T12:00:01.000Z','the customer must see the enforced deadline');
+assert.match(lateFirst.detail,/10 of the required 30 minutes\. You have 6 days left/);
 
 const belowMinimum=freeAccessHealth({
   applies:true,
@@ -86,7 +86,7 @@ const belowMinimum=freeAccessHealth({
   enforcementReady:true,
   eligible:true
 },{now:Date.parse('2026-09-07T12:00:00.000Z')});
-assert.equal(belowMinimum.tone,'bad','12 rolling minutes must be red regardless of recent login activity');
+assert.equal(belowMinimum.tone,'bad','12 minutes past the deadline must be red regardless of recent login activity');
 assert.equal(belowMinimum.minimumMet,false);
 assert.equal(belowMinimum.activityMet,true,'compatibility field is neutral because there is no activity rule');
 assert.equal(belowMinimum.label,'Needs playback');
@@ -103,7 +103,7 @@ const exactlyMet=freeAccessHealth({
   enforcementReady:true,
   eligible:false
 },{now:Date.parse('2026-09-07T12:00:00.000Z')});
-assert.equal(exactlyMet.tone,'good','30 rolling minutes must satisfy the requirement exactly');
+assert.equal(exactlyMet.tone,'good','30 minutes must satisfy the requirement exactly');
 assert.equal(exactlyMet.minimumMet,true);
 assert.equal(exactlyMet.label,"You're good");
 
@@ -135,7 +135,7 @@ const protectedStatus=freeAccessHealth({
   eligible:false
 },{now:Date.parse('2026-09-07T12:00:00.000Z')});
 assert.match(protectedStatus.detail,/protected account/i,'explicit admin/permanent protection must be visible without inventing another usage rule');
-assert.equal(protectedStatus.removalAt,null,'after the initial retention window there is no fixed future removal timestamp');
+assert.equal(protectedStatus.removalAt,null,'without an enforced deadline no removal date may be invented');
 
 const pausedStatus=freeAccessHealth({
   applies:true,

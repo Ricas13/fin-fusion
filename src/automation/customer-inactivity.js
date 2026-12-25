@@ -82,34 +82,57 @@ function assessUsage(row, policy, now = Date.now()) {
     const effectiveFirstPlaybackAt = firstPlaybackAt || lastPlaybackAt;
     const seconds = Math.max(0, Number(row.playback_seconds || 0));
 
-    const firstPlaybackDeadline = allocationStartAt
-        ? allocationStartAt.getTime() + policy.firstPlaybackGraceDays * 86400000
-        : null;
-    const firstPlaybackOnTime = Boolean(
-        effectiveFirstPlaybackAt
-        && (
-            firstPlaybackDeadline == null
-            || effectiveFirstPlaybackAt.getTime() <= firstPlaybackDeadline
-        )
-    );
-    const retentionReadyAt = firstPlaybackOnTime
-        ? effectiveFirstPlaybackAt.getTime() + policy.playbackWindowDays * 86400000
-        : null;
+    const windowMs = policy.playbackWindowDays * 86400000;
+    const allocationMs = allocationStartAt ? allocationStartAt.getTime() : null;
+    const firstPlaybackDeadline = allocationMs == null
+        ? null
+        : allocationMs + policy.firstPlaybackGraceDays * 86400000;
 
-    // Rule 1 is deadline-based, not worker-run-based. A first playback that
-    // happens after the grace deadline must not retroactively activate the
-    // allocation just because the inactivity worker had not run yet.
+    // Rule 1 removes places nobody uses. Someone who has played, even after the
+    // deadline, is using the place and is judged by Rule 2 instead. Only
+    // surviving history is visible here: old plays are pruned, so "the oldest
+    // play is late" must never be read as "the first play was late".
     const firstPlaybackEligible = Boolean(
         firstPlaybackDeadline != null
         && now >= firstPlaybackDeadline
-        && !firstPlaybackOnTime
+        && !hasPlayback
     );
+
+    // Rule 2 uses fixed periods counted from the allocation, not a rolling
+    // window. `seconds` covers the last completed period plus the current one,
+    // so within a period it only grows: old playback ageing out can never cause
+    // a removal, and meeting one period always leaves the whole next period.
+    const sqlIndex = Number(row.usage_period_index);
+    const periodIndex = row.usage_period_index != null && Number.isInteger(sqlIndex) && sqlIndex >= 0
+        ? sqlIndex
+        : allocationMs == null ? 0 : Math.max(0, Math.floor((now - allocationMs) / windowMs));
+    const minimumSeconds = policy.minimumPlaybackMinutes * 60;
+    const retentionReadyAt = effectiveFirstPlaybackAt
+        ? effectiveFirstPlaybackAt.getTime() + windowMs
+        : null;
     const usageEligible = Boolean(
-        firstPlaybackOnTime
-        && retentionReadyAt != null
+        retentionReadyAt != null
         && now >= retentionReadyAt
-        && seconds < policy.minimumPlaybackMinutes * 60
+        && periodIndex >= 1
+        && seconds < minimumSeconds
     );
+
+    // What the customer must reach next, and by when.
+    const periodEndAt = allocationMs == null ? null : allocationMs + (periodIndex + 1) * windowMs;
+    let targetSeconds = Math.max(0, Number(row.current_period_seconds ?? row.playback_seconds ?? 0));
+    let usageDeadlineMs = null;
+    if (retentionReadyAt != null && periodEndAt != null) {
+        const judgedBeforePeriodEnd = periodIndex >= 1 && retentionReadyAt < periodEndAt && seconds < minimumSeconds;
+        if (judgedBeforePeriodEnd) {
+            targetSeconds = seconds;
+            usageDeadlineMs = retentionReadyAt;
+        } else {
+            // Once met, the date shown is simply when the next period begins.
+            usageDeadlineMs = targetSeconds >= minimumSeconds
+                ? periodEndAt
+                : Math.max(periodEndAt, retentionReadyAt);
+        }
+    }
 
     return {
         allocationStartAt,
@@ -117,10 +140,11 @@ function assessUsage(row, policy, now = Date.now()) {
         lastPlaybackAt,
         lastActivityAt: asDate(row.last_activity_at), // display only; never retention authority
         hasPlayback,
-        firstPlaybackOnTime,
         referenceAt: lastPlaybackAt || allocationStartAt,
         observationStartedAt: hasPlayback ? effectiveFirstPlaybackAt : allocationStartAt,
         seconds,
+        targetSeconds,
+        usageDeadlineAt: usageDeadlineMs == null ? null : new Date(usageDeadlineMs),
         firstPlaybackEligible,
         usageEligible
     };
@@ -196,6 +220,8 @@ async function candidates(globalCfg = null, { customerId = null } = {}) {
           us.first_playback_at,
           us.last_playback_at,
           COALESCE(us.playback_seconds,0)::bigint playback_seconds,
+          COALESCE(us.current_period_seconds,0)::bigint current_period_seconds,
+          usage_period.period_index usage_period_index,
           EXISTS(
             SELECT 1 FROM active_playback_sessions aps
             WHERE aps.jellyfin_account_id=ja.id
@@ -256,6 +282,21 @@ async function candidates(globalCfg = null, { customerId = null } = {}) {
             COALESCE(automation_resume.resumed_at,'-infinity'::timestamptz)
           ) allocation_start_at
         ) allocation ON TRUE
+        -- Fixed usage periods counted from the allocation, which never moves.
+        LEFT JOIN LATERAL (
+          SELECT
+            idx.period_index,
+            allocation.allocation_start_at+GREATEST(idx.period_index-1,0)*idx.period_length counted_from,
+            allocation.allocation_start_at+idx.period_index*idx.period_length current_from
+          FROM (
+            SELECT
+              len.period_length,
+              GREATEST(0,FLOOR(EXTRACT(EPOCH FROM (NOW()-allocation.allocation_start_at))/EXTRACT(EPOCH FROM len.period_length)))::int period_index
+            FROM (
+              SELECT GREATEST(1,COALESCE(fa.plan_free_playback_window_days,js.free_playback_window_days,7))*INTERVAL '24 hours' period_length
+            ) len
+          ) idx
+        ) usage_period ON TRUE
         LEFT JOIN LATERAL (
           SELECT
             MIN(ph.started_at) FILTER (
@@ -267,12 +308,19 @@ async function candidates(globalCfg = null, { customerId = null } = {}) {
                 AND ph.started_at<NOW()
             ) last_playback_at,
             COALESCE(SUM(
-              ${playbackAccounting.watchedSecondsInWindowSql('ph',"NOW()-(COALESCE(fa.plan_free_playback_window_days,js.free_playback_window_days,7)||' days')::interval")}
+              ${playbackAccounting.watchedSecondsInWindowSql('ph','usage_period.counted_from')}
             ) FILTER (
               WHERE ph.started_at>=allocation.allocation_start_at
-                AND COALESCE(ph.ended_at,ph.last_seen_at)>NOW()-(COALESCE(fa.plan_free_playback_window_days,js.free_playback_window_days,7)||' days')::interval
+                AND COALESCE(ph.ended_at,ph.last_seen_at)>usage_period.counted_from
                 AND ph.started_at<NOW()
-            ),0)::bigint playback_seconds
+            ),0)::bigint playback_seconds,
+            COALESCE(SUM(
+              ${playbackAccounting.watchedSecondsInWindowSql('ph','usage_period.current_from')}
+            ) FILTER (
+              WHERE ph.started_at>=allocation.allocation_start_at
+                AND COALESCE(ph.ended_at,ph.last_seen_at)>usage_period.current_from
+                AND ph.started_at<NOW()
+            ),0)::bigint current_period_seconds
           FROM playback_history ph
           WHERE ph.customer_id=fa.customer_id
             AND ph.server_id=ja.server_id
@@ -318,7 +366,7 @@ async function candidates(globalCfg = null, { customerId = null } = {}) {
         }
         if (assessment.usageEligible) {
             triggers.push(
-                `${Math.floor(assessment.seconds / 60)} min played on Free Server in ${policy.playbackWindowDays} day(s), below ${policy.minimumPlaybackMinutes} min`
+                `${Math.floor(assessment.seconds / 60)} min played on Free Server in the last completed ${policy.playbackWindowDays}-day period and since, below ${policy.minimumPlaybackMinutes} min`
             );
         }
 
@@ -330,7 +378,7 @@ async function candidates(globalCfg = null, { customerId = null } = {}) {
         if (policy.enabled && !usageTriggered) {
             reasons.push(
                 assessment.hasPlayback
-                    ? 'rolling Free Server playback requirement is satisfied or the first playback is still inside its initial window'
+                    ? 'Free Server playback requirement is satisfied or the first playback is still inside its initial window'
                     : 'first-play grace period has not expired'
             );
         }
@@ -343,10 +391,11 @@ async function candidates(globalCfg = null, { customerId = null } = {}) {
             last_activity_at: assessment.lastActivityAt,
             allocation_start_at: assessment.allocationStartAt,
             playback_seconds: assessment.seconds,
+            target_seconds: assessment.targetSeconds,
+            usage_deadline_at: assessment.usageDeadlineAt,
             inactive_reference_at: assessment.referenceAt,
             observation_started_at: assessment.observationStartedAt,
             has_playback: assessment.hasPlayback,
-            first_playback_on_time: assessment.firstPlaybackOnTime,
             admin_protected: adminProtected,
             eligible,
             repairExistingHold: Boolean(row.already_held && eligible),

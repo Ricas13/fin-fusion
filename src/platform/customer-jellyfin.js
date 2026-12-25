@@ -71,10 +71,9 @@ function freeAccessHealth(status,{now=Date.now()}={}){
   const minimumPlaybackMinutes=Number(policy.minimumPlaybackMinutes);
   const allocationStart=asDate(status.allocationStartAt);
   const firstPlayback=asDate(status.firstPlaybackAt);
-  const missedFirstPlaybackDeadline=Boolean(firstPlayback&&status.firstPlaybackOnTime===false);
-  const activated=Boolean(!missedFirstPlaybackDeadline&&(firstPlayback||status.hasPlayback||status.currentlyPlaying));
+  const activated=Boolean(firstPlayback||status.hasPlayback||status.currentlyPlaying);
   const playbackMinutes=Math.max(0,Number(status.playbackMinutes)||0);
-  const rulesText=`Free Server rules: play your first stream within ${firstPlaybackGraceDays} day${firstPlaybackGraceDays===1?'':'s'} of receiving a place, then watch at least ${minimumPlaybackMinutes} minutes in each rolling ${playbackWindowDays}-day window. Only playback through your Free Server access counts; playback through paid/Premium access does not count toward this requirement.`;
+  const rulesText=`Free Server rules: play your first stream within ${firstPlaybackGraceDays} day${firstPlaybackGraceDays===1?'':'s'} of receiving a place, then watch at least ${minimumPlaybackMinutes} minutes in every ${playbackWindowDays}-day period. Periods are fixed, counted from the day you received your place, and only checked when one ends. Extra minutes do not carry over to later periods. Only playback through your Free Server access counts; playback through paid/Premium access does not count toward this requirement.`;
   const enforcementNote=status.automationProtected
     ?'Automatic inactivity removal is disabled for this protected account.'
     :status.globalEnforcementEnabled===false
@@ -88,9 +87,7 @@ function freeAccessHealth(status,{now=Date.now()}={}){
       ?addHours(allocationStart,firstPlaybackGraceDays*24)
       :null;
     const remainingHours=removalAt?hoursUntil(removalAt,now):null;
-    let detail=missedFirstPlaybackDeadline
-      ?'Your first playback began after the activation deadline, so this Free Server place no longer satisfies the first-play rule.'
-      :remainingHours==null
+    let detail=remainingHours==null
         ?'Play something on the Free Server to activate this place.'
         :remainingHours<=0
           ?'The first-play deadline has been reached.'
@@ -98,7 +95,7 @@ function freeAccessHealth(status,{now=Date.now()}={}){
     if(enforcementNote)detail+=` ${enforcementNote}`;
     return{
       tone:'bad',
-      label:missedFirstPlaybackDeadline?'First-play deadline missed':'Play something to activate',
+      label:'Play something to activate',
       detail,
       rulesText,
       removalAt,
@@ -116,21 +113,20 @@ function freeAccessHealth(status,{now=Date.now()}={}){
   }
 
   const minimumMet=playbackMinutes>=minimumPlaybackMinutes;
-  const tone=minimumMet?'good':'bad';
+  const deadline=asDate(status.usageDeadlineAt);
+  const deadlineHours=deadline?hoursUntil(deadline,now):null;
+  const removalAt=deadlineHours!=null&&deadlineHours>0?deadline:null;
+  const remainingHours=removalAt?deadlineHours:null;
+  const urgent=Boolean(status.eligible||remainingHours==null||remainingHours<=48);
+  const tone=minimumMet?'good':urgent?'bad':'warn';
   const label=minimumMet?"You're good":'Needs playback';
+  const left=remainingHours==null?'':remainingHours>=48?`${Math.floor(remainingHours/24)} days`:`about ${Math.max(1,Math.ceil(remainingHours))} hour${Math.ceil(remainingHours)<=1?'':'s'}`;
   let detail=minimumMet
-    ?`You have ${playbackMinutes} minutes in the current ${playbackWindowDays}-day window.`
-    :`You have ${playbackMinutes} of the required ${minimumPlaybackMinutes} minutes in the current ${playbackWindowDays}-day window.`;
+    ?`You have ${playbackMinutes} minutes in this ${playbackWindowDays}-day period, so you've met it.${left?` A new period starts in ${left} and you'll have the whole ${playbackWindowDays} days to watch again.`:''}`
+    :`You have ${playbackMinutes} of the required ${minimumPlaybackMinutes} minutes.${left?` You have ${left} left to watch the rest.`:''}`;
   if(status.currentlyPlaying&&!minimumMet)detail+=' Your current stream is still being counted.';
   if(status.eligible)detail+=' Access can be removed on the next eligible automation run.';
   if(enforcementNote)detail+=` ${enforcementNote}`;
-
-  const firstRetentionCheckAt=firstPlayback&&Number.isFinite(playbackWindowDays)&&playbackWindowDays>0
-    ?addHours(firstPlayback,playbackWindowDays*24)
-    :null;
-  const retentionCheckHours=firstRetentionCheckAt?hoursUntil(firstRetentionCheckAt,now):null;
-  const removalAt=retentionCheckHours!=null&&retentionCheckHours>0?firstRetentionCheckAt:null;
-  const remainingHours=removalAt?retentionCheckHours:null;
   return{
     tone,
     label,
@@ -153,11 +149,14 @@ async function inactiveAccessHistory(customerId,portal,returnStatus){
   const holdResult=await query(`SELECT hold_type,source_key,reason,created_at FROM customer_access_holds WHERE customer_id=$1 AND released_at IS NULL ORDER BY created_at DESC`,[customerId]).catch(()=>({rows:[]}));
   const holdByPlan=new Map();
   for(const hold of holdResult.rows||[]){const match=String(hold.source_key||'').match(/^plan:(.+)$/);if(match&&!holdByPlan.has(match[1]))holdByPlan.set(match[1],hold);}
+  // Inactivity removal ends the Free subscription, so only the audit trail says why it ended.
+  const removalResult=await query(`SELECT metadata->>'subscriptionId' subscription_id FROM audit_log WHERE entity_type='customer' AND entity_id=$1::text AND action IN ('customer.inactivity.remove_jellyfin','customer.inactivity.finalize_free_plan')`,[customerId]).catch(()=>({rows:[]}));
+  const inactivitySubscriptions=new Set((removalResult.rows||[]).map(row=>String(row.subscription_id||'')).filter(Boolean));
   const freePlanId=String(returnStatus?.freePlanId||'');
   const rows=(Array.isArray(portal?.subscriptions)?portal.subscriptions:[]).filter(subscription=>!subscription?.is_addon&&['jellyfin','emby','stremio','bundle'].includes(serviceType(subscription)));
   const items=[];
   for(const subscription of rows){
-    const planId=String(subscription.plan_id||''),hold=holdByPlan.get(planId)||null,removedForInactivity=Boolean(returnStatus?.canRestoreDeletedFree&&subscription.is_free_tier&&(!freePlanId||planId===freePlanId));
+    const planId=String(subscription.plan_id||''),hold=holdByPlan.get(planId)||null,endedForInactivity=inactivitySubscriptions.has(String(subscription.id||subscription.subscription_id||''))&&!customerNav.liveServiceSubscription(subscription),removedForInactivity=endedForInactivity||Boolean(returnStatus?.canRestoreDeletedFree&&subscription.is_free_tier&&(!freePlanId||planId===freePlanId));
     if(customerNav.liveServiceSubscription(subscription)&&!hold&&!removedForInactivity)continue;
     items.push({
       id:String(subscription.id||subscription.subscription_id||`${planId}:${subscription.created_at||''}`),
