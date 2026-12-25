@@ -66,6 +66,10 @@ assert(extension.includes('recordedAppliedDays')&&extension.includes('SET applie
 assert(compatibility.includes("'20261005151000_same_plan_access_extensions.sql'"),'extension schema must be classified as rolling-compatible so N-1 readiness is preserved');
 assert(migrateDb.includes('applyRepeatableCompatibilityMigration'),'migration runner must apply extension schema outside the versioned readiness ledger');
 assert(health.includes('latestVersionedMigration'),'candidate readiness must ignore repeatable compatibility migrations');
+// During an update the version already running keeps serving after the new database changes are applied, and it reports itself
+// as not ready if one of them is recorded as a new version. Every newer change must therefore be registered as compatible.
+const migrationFiles=fs.readdirSync(path.join(__dirname,'..','db','migrations'));
+assert.strictEqual(require('../src/db-compatibility-migrations').latestVersionedMigration(migrationFiles),'20261002090000_unify_provider_financial_ledger.sql','a new migration must be safe to repeat and listed in src/db-compatibility-migrations.js, or the running site is taken out of service during the update');
 assert(extension.includes('ACCESS_EXTENSION_ALLOWANCE_CHANGED'),'settlement must reject stale cheaper access-allowance contracts');
 const paypalOrderStart=paypal.indexOf('async function activateCompletedOrder');
 const paypalComplete=paypal.indexOf("await checkoutIntents.completeVerifiedProvider('paypal',order.id,'completed')",paypalOrderStart);
