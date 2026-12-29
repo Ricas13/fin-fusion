@@ -5,8 +5,11 @@
 # container_name changes cannot break health, recovery or deployment logic.
 
 compose_service_container() {
-  local service="${1:?Compose service is required}"
-  docker compose ps --all --quiet "$service" 2>/dev/null | head -n 1
+  local service="${1:?Compose service is required}" containers
+  # Read the whole list first: Docker reports a failure when its reader stops after one line, and there are two lines while an
+  # overlap copy is running.
+  containers="$(docker compose ps --all --quiet "$service" 2>/dev/null)" || return
+  printf '%s' "${containers%%$'\n'*}"
 }
 
 compose_service_state() {
@@ -70,17 +73,25 @@ container_network_names() {
     sed '/^$/d'
 }
 
+# Attach a container to every listed network it is not already on.
+connect_container_networks() {
+  local target="${1:?Target container is required}" wanted="${2:-}" network attached
+  attached="$(container_network_names "$target")" || return
+  while IFS= read -r network; do
+    [[ -n "$network" ]] || continue
+    if [[ $'\n'"$attached"$'\n' != *$'\n'"$network"$'\n'* ]]; then
+      docker network connect "$network" "$target" || return
+    fi
+  done <<<"$wanted"
+}
+
 # Copy network attachments from a known-live source onto a verified target.
 # This lets old and new web generations overlap before the old one is retired.
 connect_missing_container_networks() {
   local source="${1:?Source container is required}" target="${2:?Target container is required}"
-  local network
-  while IFS= read -r network; do
-    [[ -n "$network" ]] || continue
-    if ! container_network_names "$target" | grep -Fxq "$network"; then
-      docker network connect "$network" "$target"
-    fi
-  done < <(container_network_names "$source")
+  local networks
+  networks="$(container_network_names "$source")" || return
+  connect_container_networks "$target" "$networks"
 }
 
 container_http_ready() {

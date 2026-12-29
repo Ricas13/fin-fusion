@@ -52,6 +52,7 @@ previous_automation_image=''
 previous_activity_image=''
 previous_backup_image=''
 previous_app_container=''
+previous_app_networks=''
 runtime_labels_override=''
 candidate_container='captainfin-candidate'
 candidate_started=0
@@ -122,11 +123,10 @@ YAML
     [[ -n "$restored_app" ]] || return 1
     wait_container_http_ready "$restored_app" 90 2 || return 1
     verify_portal_routes_in_container "$restored_app" || return 1
-    if [[ "$candidate_started" == 1 ]] && docker inspect "$candidate_container" >/dev/null 2>&1; then
-      connect_missing_container_networks "$candidate_container" "$restored_app"
-      sleep 2
-      verify_portal_routes_in_container "$restored_app" || return 1
-    fi
+    # Compose only knows the networks in its own file. The proxy network comes from the container that was live before.
+    connect_container_networks "$restored_app" "$previous_app_networks" || return 1
+    sleep 2
+    verify_portal_routes_in_container "$restored_app" || return 1
     printf 'Previous web and worker images restored. Database contents were not rolled back.\n' >&2
   else
     printf 'Previous worker images restored; the previous web application remained serving throughout. Database contents were not rolled back.\n' >&2
@@ -141,6 +141,8 @@ YAML
 on_error() {
   local rc="${1:-$?}"
   trap - ERR
+  # A failure inside $(...) reaches this handler in the subshell and again in the main script. Only the main script may roll back.
+  [[ "$BASHPID" == "$$" ]] || exit "$rc"
   if [[ "$workers_stopped" == 1 || "$workers_recreated" == 1 || "$app_recreated" == 1 ]]; then
     rollback_runtime "deployment exit $rc" || printf 'Automatic runtime rollback attempt failed; manual recovery is required.\n' >&2
   fi
@@ -235,6 +237,7 @@ done
 # the database when a release has no migration changes.
 if [[ "$existing_database" == 1 && -n "$(compose_service_container app)" ]]; then
   previous_app_container="$(compose_service_container app)"
+  previous_app_networks="$(container_network_names "$previous_app_container")"
   previous_app_image="$(compose_service_image_id app)"
   previous_automation_image="$(compose_service_image_id automation-worker)"
   previous_activity_image="$(compose_service_image_id activity-worker)"
