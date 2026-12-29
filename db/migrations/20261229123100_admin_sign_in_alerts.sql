@@ -12,4 +12,6 @@ UPDATE notification_outbox
 SET status='cancelled',updated_at=NOW(),
     last_error='Not delivered: this person no longer shares a Discord server with the bot, or does not accept its messages.'
 WHERE channel='discord' AND status='dead' AND last_error ~ '"code": ?(50278|50007)'
-  AND COALESCE(dedupe_key,'') NOT LIKE 'admin:%';
+  AND NOT EXISTS (
+      SELECT 1 FROM admin_communication_preferences a WHERE a.discord_user_id=notification_outbox.destination
+  );

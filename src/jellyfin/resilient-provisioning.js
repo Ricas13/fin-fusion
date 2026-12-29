@@ -425,24 +425,14 @@ async function reconcileLane(customerId, entitlement, lane, accounts, { makePrim
     }
 
     await disableAccounts(laneAccounts.filter(old => old.id !== account.id));
-    // Recorded only when the outcome differs from the last one for this lane.
-    await query(`
-        INSERT INTO audit_log(action,entity_type,entity_id,metadata)
-        SELECT 'entitlement.reconcile_lane','customer',$1::text,$2::jsonb
-        WHERE $2::jsonb IS DISTINCT FROM (
-            SELECT metadata FROM audit_log
-            WHERE entity_type='customer' AND entity_id=$1::text
-              AND action='entitlement.reconcile_lane' AND metadata->>'lane'=$3
-            ORDER BY created_at DESC,id DESC LIMIT 1
-        )
-    `, [customerId, JSON.stringify({
+    await runHistory.recordLaneOutcome(customerId, {
         lane,
         subscriptionId: entitlement.subscription_id,
         planCode: entitlement.contract_plan_code || entitlement.code,
         serverId: account.server_id,
         forcedServerId: entitlement.admin_forced_server_id || null,
         jellyfinAccountId: account.id
-    }), lane]);
+    });
     return { active: true, blocked: false, entitlement, account, effective };
 }
 

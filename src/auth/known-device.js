@@ -51,11 +51,12 @@ function bucket(device) {
     return `staff-known-device:${device}`;
 }
 
-async function trusted(req, user) {
+// Taken before the password or code is checked, so attempts sent in parallel cannot exceed the allowance.
+async function reserve(req, user) {
     const device = read(req, user);
     if (!device) return null;
-    const failures = await loginRateLimit.currentAttempts(bucket(device), { windowMs: WINDOW_MS });
-    return failures < FAILURE_LIMIT ? device : null;
+    const attempt = await loginRateLimit.consumeLoginAttempt(bucket(device), { windowMs: WINDOW_MS, maxAttempts: FAILURE_LIMIT });
+    return attempt.allowed ? device : null;
 }
 
 async function recordFailure(device) {
@@ -76,4 +77,4 @@ function remember(req, user) {
     return true;
 }
 
-module.exports = { COOKIE, FAILURE_LIMIT, create, read, trusted, recordFailure, remember };
+module.exports = { COOKIE, FAILURE_LIMIT, create, read, reserve, recordFailure, remember };

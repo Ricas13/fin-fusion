@@ -37,4 +37,18 @@ async function collapseRoutineSuccess(runId) {
     `, [runId]).then(result => result.rowCount).catch(soft('jellyfin/provisioning-run-history collapse', () => 0));
 }
 
-module.exports = { collapseRoutineSuccess };
+// Recorded only when the outcome differs from the last one for this customer and lane.
+async function recordLaneOutcome(customerId, outcome) {
+    return query(`
+        INSERT INTO audit_log(action,entity_type,entity_id,metadata)
+        SELECT 'entitlement.reconcile_lane','customer',$1::text,$2::jsonb
+        WHERE $2::jsonb IS DISTINCT FROM (
+            SELECT metadata FROM audit_log
+            WHERE entity_type='customer' AND entity_id=$1::text
+              AND action='entitlement.reconcile_lane' AND metadata->>'lane'=$3
+            ORDER BY created_at DESC,id DESC LIMIT 1
+        )
+    `, [customerId, JSON.stringify(outcome), outcome.lane]);
+}
+
+module.exports = { collapseRoutineSuccess, recordLaneOutcome };

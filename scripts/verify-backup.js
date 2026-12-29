@@ -110,19 +110,6 @@ async function dropDatabase(admin, databaseName, { attempts = 12, waitMs = 5000 
     }
 }
 
-// Copies left by a check that was interrupted before it could clean up.
-async function dropLeftovers(admin) {
-    const found = await admin.query(`
-        SELECT d.datname FROM pg_database d JOIN pg_roles r ON r.oid=d.datdba
-        WHERE d.datname ~ '^captainfin_verify_[0-9a-f]{12}$' AND r.rolname=current_user
-          AND NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname=d.datname)
-    `);
-    for (const row of found.rows) {
-        await dropDatabase(admin, row.datname, { attempts: 1 })
-            .catch(error => console.warn('Leftover verification database could not be removed:', error.message));
-    }
-}
-
 async function main() {
     requireBackupKey();
     const verifierBase = String(process.env.BACKUP_VERIFY_DATABASE_URL || '').trim();
@@ -185,7 +172,6 @@ async function main() {
         await run(process.env.PG_RESTORE_BIN || 'pg_restore', ['--list', plain], process.env);
         await admin.connect();
         await cleanupStaleVerificationDatabases(admin);
-        await dropLeftovers(admin);
         await admin.query(`CREATE DATABASE ${databaseName}`);
         created = true;
 
@@ -198,10 +184,15 @@ async function main() {
         );
 
         const verify = new Client({ connectionString: verifyUrl });
-        await verify.connect();
-        const schema = await verify.query(`SELECT COUNT(*)::int n FROM information_schema.tables WHERE table_schema='public'`);
-        const migrations = await verify.query(`SELECT to_regclass('public.schema_migrations') present`);
-        await verify.end();
+        let schema, migrations;
+        try {
+            await verify.connect();
+            schema = await verify.query(`SELECT COUNT(*)::int n FROM information_schema.tables WHERE table_schema='public'`);
+            migrations = await verify.query(`SELECT to_regclass('public.schema_migrations') present`);
+        } finally {
+            // An open connection would stop the temporary database from being removed.
+            await verify.end().catch(() => {});
+        }
         if (Number(schema.rows[0]?.n || 0) < 5 || !migrations.rows[0]?.present) {
             throw new Error('Restored database did not contain the expected CAPTAiNFiN schema.');
         }

@@ -151,7 +151,7 @@ async function authenticateStaff(identity, password, req) {
     }
 
     const locked = isLocked(user);
-    const device = await knownDevice.trusted(req, user);
+    const device = locked ? await knownDevice.reserve(req, user) : knownDevice.read(req, user);
     if (locked && !device) {
         await recordEvent({ userId: user.id, identityHint: cleanIdentity, eventType: 'login.account_locked', success: false, req });
         void loginAttackAlert.observe(cleanIdentity);
@@ -161,7 +161,7 @@ async function authenticateStaff(identity, password, req) {
     const passwordOk = await bcrypt.compare(supplied, user.password_hash);
     if (!passwordOk) {
         const failure = await incrementFailureCounter(user.id);
-        await knownDevice.recordFailure(device);
+        if (!locked) await knownDevice.recordFailure(device);
         await recordEvent({
             userId: user.id,
             identityHint: cleanIdentity,
@@ -305,7 +305,7 @@ async function verifySecondFactor(userId, token, req) {
     const user = await getStaffById(userId);
     if (!user) return false;
     const locked = isLocked(user);
-    const device = await knownDevice.trusted(req, user);
+    const device = locked ? await knownDevice.reserve(req, user) : knownDevice.read(req, user);
     if (locked && !device) {
         await recordEvent({ userId, eventType: '2fa.challenge_locked', success: false, req });
         return false;
@@ -345,7 +345,7 @@ async function verifySecondFactor(userId, token, req) {
             return true;
         }
         const failure = await incrementFailureCounter(userId);
-        await knownDevice.recordFailure(device);
+        if (!locked) await knownDevice.recordFailure(device);
         await recordEvent({ userId, eventType: failure.locked ? '2fa.challenge_locked' : '2fa.totp_failed', success: false, req, metadata: { failures: failure.failures } });
         return false;
     }
@@ -369,7 +369,7 @@ async function verifySecondFactor(userId, token, req) {
         return true;
     }
     const failure = await incrementFailureCounter(userId);
-    await knownDevice.recordFailure(device);
+    if (!locked) await knownDevice.recordFailure(device);
     await recordEvent({ userId, eventType: failure.locked ? '2fa.challenge_locked' : '2fa.recovery_failed', success: false, req, metadata: { failures: failure.failures } });
     return false;
 }
