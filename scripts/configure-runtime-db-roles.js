@@ -2,7 +2,7 @@
 
 require('dotenv').config();
 const { getPool } = require('../src/db');
-const { validateRuntimePrivileges } = require('./runtime-db-privileges');
+const { validateRuntimePrivileges, HISTORY_TABLES, APP_NO_EXECUTE_FUNCTIONS } = require('./runtime-db-privileges');
 
 const ROLE_SPECS = {
     app: { role: 'steamfusion_app', urlEnv: 'APP_DATABASE_URL', connectionLimit: -1, statementTimeout: '30s', lockTimeout: '10s', idleTimeout: '30s', createdb: false },
@@ -193,6 +193,22 @@ async function grantBroadRuntimeAccess(client) {
     if (await tableExists(client, 'app_users')) {
         await client.query(`REVOKE INSERT,UPDATE,DELETE ON app_users FROM ${automationRole}`);
         await client.query(`GRANT SELECT ON app_users TO ${automationRole}`);
+    }
+
+    // Security history stays append-only for both runtimes.
+    for (const table of HISTORY_TABLES) {
+        if (!await tableExists(client, table)) continue;
+        await client.query(`REVOKE ALL ON ${table} FROM ${ROLE_SPECS.app.role}, ${automationRole}`);
+        await client.query(`GRANT SELECT,INSERT ON ${table} TO ${ROLE_SPECS.app.role}`);
+        if (table !== 'auth_events') await client.query(`GRANT SELECT,INSERT ON ${table} TO ${automationRole}`);
+    }
+    const reserved = await client.query(`
+        SELECT p.oid::regprocedure::text AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+        WHERE n.nspname='public' AND p.proname=ANY($1::text[])
+    `, [[...APP_NO_EXECUTE_FUNCTIONS]]);
+    for (const row of reserved.rows) {
+        await client.query(`REVOKE EXECUTE ON FUNCTION ${row.signature} FROM PUBLIC, ${ROLE_SPECS.app.role}`);
+        await client.query(`GRANT EXECUTE ON FUNCTION ${row.signature} TO ${automationRole}`);
     }
 }
 

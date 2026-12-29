@@ -13,6 +13,10 @@ const AUTOMATION_NO_ACCESS_TABLES = Object.freeze(new Set([
     'schema_migrations',
     'user_sessions'
 ]));
+// Security history can be added to and read by the runtimes, never changed or removed.
+const HISTORY_TABLES = Object.freeze(new Set(['audit_log', 'auth_events']));
+// Only the retention job, which runs in the automation worker, may expire history.
+const APP_NO_EXECUTE_FUNCTIONS = Object.freeze(new Set(['run_data_retention_batch']));
 const AUTOMATION_READ_ONLY_TABLES = Object.freeze(new Set(['app_users']));
 
 function collectMissing(role, kind, rows, checks) {
@@ -26,6 +30,13 @@ function collectMissing(role, kind, rows, checks) {
 }
 
 function tableChecksFor(role, row) {
+    if (HISTORY_TABLES.has(String(row.table_name || ''))
+        && !(role === 'steamfusion_automation' && AUTOMATION_NO_ACCESS_TABLES.has(String(row.table_name)))) {
+        return [
+            ['can_select', 'SELECT'],
+            ['can_insert', 'INSERT']
+        ];
+    }
     if (role !== 'steamfusion_automation') {
         return [
             ['can_select', 'SELECT'],
@@ -70,7 +81,8 @@ async function validateRuntimePrivileges(client) {
                 has_table_privilege($1, c.oid, 'SELECT') AS can_select,
                 has_table_privilege($1, c.oid, 'INSERT') AS can_insert,
                 has_table_privilege($1, c.oid, 'UPDATE') AS can_update,
-                has_table_privilege($1, c.oid, 'DELETE') AS can_delete
+                has_table_privilege($1, c.oid, 'DELETE') AS can_delete,
+                has_table_privilege($1, c.oid, 'TRUNCATE') AS can_truncate
             FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = 'public'
@@ -79,6 +91,9 @@ async function validateRuntimePrivileges(client) {
         `, [role]);
         for (const row of tableResult.rows) {
             missing.push(...collectMissing(role, 'table', [row], tableChecksFor(role, row)));
+            if (HISTORY_TABLES.has(row.table_name) && (row.can_update || row.can_delete || row.can_truncate)) {
+                missing.push(`${role} must not change or remove rows in ${row.object_name}`);
+            }
         }
 
         const sequenceResult = await client.query(`
@@ -101,6 +116,7 @@ async function validateRuntimePrivileges(client) {
 
         const functionResult = await client.query(`
             SELECT
+                p.proname AS function_name,
                 format('%I.%I(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid)) AS object_name,
                 has_function_privilege($1, p.oid, 'EXECUTE') AS can_execute
             FROM pg_proc p
@@ -108,9 +124,13 @@ async function validateRuntimePrivileges(client) {
             WHERE n.nspname = 'public'
             ORDER BY p.proname, p.oid
         `, [role]);
-        missing.push(...collectMissing(role, 'function', functionResult.rows, [
+        const reserved = row => role === 'steamfusion_app' && APP_NO_EXECUTE_FUNCTIONS.has(row.function_name);
+        missing.push(...collectMissing(role, 'function', functionResult.rows.filter(row => !reserved(row)), [
             ['can_execute', 'EXECUTE']
         ]));
+        for (const row of functionResult.rows) {
+            if (reserved(row) && row.can_execute) missing.push(`${role} must not run ${row.object_name}`);
+        }
     }
 
     if (missing.length) {
@@ -143,6 +163,8 @@ module.exports = {
     RUNTIME_ROLES,
     AUTOMATION_NO_ACCESS_TABLES,
     AUTOMATION_READ_ONLY_TABLES,
+    HISTORY_TABLES,
+    APP_NO_EXECUTE_FUNCTIONS,
     collectMissing,
     tableChecksFor,
     validateRuntimePrivileges,
