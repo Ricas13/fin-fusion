@@ -1,6 +1,6 @@
 'use strict';
 
-// The Free Server must be fair: warn before a place is lost, explain when it is, hold repeat losers back for a short while, give
+// The Free Server must be fair: warn before a place is lost, explain when it is, let people straight back in unless a wait is set, give
 // freed places to whoever waited longest, and keep a ban in force for every spelling of the same mailbox.
 require('dotenv').config();
 const assert = require('assert');
@@ -11,6 +11,7 @@ const lifecycleNotices = require('../src/automation/notification-lifecycle');
 const dispatcher = require('../src/integrations/notification-dispatch');
 const reclaim = require('../src/entitlements/free-reclaim');
 const waitlist = require('../src/entitlements/free-waitlist');
+const lifecyclePolicy = require('../src/entitlements/jellyfin-lifecycle-policy');
 const emailIdentity = require('../src/security/email-identity');
 const lifecycle = require('../src/payments/lifecycle');
 const publicFree = require('../src/entitlements/public-free-capacity');
@@ -48,6 +49,7 @@ async function removal(customerId, daysAgo, metadata = {}) {
 }
 
 const people = [], servers = [];
+let restorePolicy = null;
 async function fairness() {
     warnings();
     mailboxes();
@@ -74,12 +76,21 @@ async function fairness() {
     assert.strictEqual((await notices.warnAtRisk([failing], { dispatch: async () => ({ errors: ['smtp down'] }) })).failed, 1);
     assert.strictEqual((await notices.warnAtRisk([failing], { dispatch })).warned, 1, 'a warning that could not be sent is tried again');
 
-    // First removal: straight back. Second within 90 days: a dated wait. Old ones are forgotten.
+    // Nobody waits by default. With a wait set, it starts at the second removal within 90 days, and old ones are forgotten.
     const repeat = await customer('repeat');
     await removal(repeat, 200);
     await removal(repeat, 30);
     assert.strictEqual((await reclaim.status(repeat)).blockedUntil, null, 'a single recent removal carries no wait');
     await removal(repeat, 1, { rule: 'usage', playbackMinutes: 4, policy });
+    const settingBefore = (await query('SELECT setting_value FROM platform_settings WHERE setting_key=$1', [lifecyclePolicy.KEY])).rows[0];
+    const setPolicy = value => query(`INSERT INTO platform_settings(setting_key,setting_value) VALUES($1,$2::jsonb) ON CONFLICT(setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value`, [lifecyclePolicy.KEY, JSON.stringify(value)]);
+    restorePolicy = () => settingBefore ? setPolicy(settingBefore.setting_value) : query('DELETE FROM platform_settings WHERE setting_key=$1', [lifecyclePolicy.KEY]);
+    await setPolicy({ enabled: true, dryRun: false });
+    assert.strictEqual((await reclaim.status(repeat)).blockedUntil, null, 'a removed customer can come straight back by default, however often it happened');
+    assert.strictEqual((await waitlist.join(repeat)).waiting, true, 'and can join the queue when the server is full');
+    await waitlist.close(repeat, 'left');
+    assert.match((await notices.removalMessage(repeat, {})).text, /at any time/);
+    await setPolicy({ enabled: true, dryRun: false, reclaimCooldownDays: 7 });
     const wait = (await reclaim.status(repeat)).blockedUntil;
     assert(Math.abs(wait - inHours(6 * 24)) < 60000, 'the wait runs from the last removal');
     await assert.rejects(reclaim.assertAllowed(repeat), error => error.expose === true && /You can come back from \w+day \d+ \w+\./.test(error.message));
@@ -195,6 +206,7 @@ async function fairness() {
 
 // Tests that share this database expect the Free pool as they left it, so the places opened here are closed again.
 async function tidy() {
+    if (restorePolicy) await restorePolicy();
     await query('DELETE FROM customers WHERE id=ANY($1::uuid[])', [people.map(row => row.id)]);
     await query('DELETE FROM app_users WHERE id=ANY($1::uuid[])', [people.map(row => row.userId)]);
     await query('DELETE FROM jellyfin_servers WHERE id=ANY($1::uuid[])', [servers]);

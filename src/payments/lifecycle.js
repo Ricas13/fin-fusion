@@ -672,7 +672,7 @@ async function rollbackUnprovisionedFreeClaim(customerId,subscriptionId,{reserva
 
 async function claimFreePlan(customerId, planCode, { automatic = false, reservationId = null, mediaLocation = null, waitlist = false } = {}) {
     if(!automatic)await commerce.assertOpen();
-    // Repeatedly unused places carry a short wait. Never for a paying customer moving down, or a place already promised.
+    // Repeatedly unused places may carry a wait, if one is set. Never for a paying customer moving down, or a place already promised.
     if(!automatic&&!reservationId)await freeReclaim.assertAllowed(customerId);
     const plan = reservationId ? await reservedFreePlan(reservationId) : await assertDirectPlan(planCode, { free: true });
     if(!plan)throw new Error('Your Free Access hold has expired.');
