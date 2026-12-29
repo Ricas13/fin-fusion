@@ -95,6 +95,34 @@ async function cleanupStaleVerificationDatabases(admin) {
     return dropped;
 }
 
+// PostgreSQL's own maintenance can briefly attach to a new database. This limited login may not
+// end that process, so wait for it to finish instead of leaving a copy of the data behind.
+async function dropDatabase(admin, databaseName, { attempts = 12, waitMs = 5000 } = {}) {
+    if (!/^captainfin_verify_[0-9a-f]{12}$/.test(databaseName)) throw new Error('Refusing to drop an unexpected database.');
+    for (let attempt = 1; ; attempt += 1) {
+        try {
+            await admin.query(`DROP DATABASE IF EXISTS ${databaseName}`);
+            return;
+        } catch (error) {
+            if (error.code !== '55006' || attempt >= attempts) throw error;
+            await new Promise(resolve => setTimeout(resolve, waitMs));
+        }
+    }
+}
+
+// Copies left by a check that was interrupted before it could clean up.
+async function dropLeftovers(admin) {
+    const found = await admin.query(`
+        SELECT d.datname FROM pg_database d JOIN pg_roles r ON r.oid=d.datdba
+        WHERE d.datname ~ '^captainfin_verify_[0-9a-f]{12}$' AND r.rolname=current_user
+          AND NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname=d.datname)
+    `);
+    for (const row of found.rows) {
+        await dropDatabase(admin, row.datname, { attempts: 1 })
+            .catch(error => console.warn('Leftover verification database could not be removed:', error.message));
+    }
+}
+
 async function main() {
     requireBackupKey();
     const verifierBase = String(process.env.BACKUP_VERIFY_DATABASE_URL || '').trim();
@@ -157,6 +185,7 @@ async function main() {
         await run(process.env.PG_RESTORE_BIN || 'pg_restore', ['--list', plain], process.env);
         await admin.connect();
         await cleanupStaleVerificationDatabases(admin);
+        await dropLeftovers(admin);
         await admin.query(`CREATE DATABASE ${databaseName}`);
         created = true;
 
@@ -187,7 +216,7 @@ async function main() {
         if (created) {
             try {
                 if (!admin._connected) await admin.connect();
-                await admin.query(`DROP DATABASE IF EXISTS ${databaseName} WITH (FORCE)`);
+                await dropDatabase(admin, databaseName);
             } catch (error) {
                 console.warn('Temporary verification database cleanup failed:', error.message);
             }
