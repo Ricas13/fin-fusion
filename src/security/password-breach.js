@@ -83,7 +83,7 @@ async function check(password, options = {}) {
         return { checked: true, pwned: count > 0, count, mode: selectedMode };
     } catch (error) {
         if (selectedMode === 'best_effort') {
-            console.warn('Breached-password check unavailable:', String(error?.message || error).replace(/[\r\n\t]+/g, ' ').slice(0, 300));
+            console.warn('Breached-password check unavailable:', String(error?.message || error).replace(/\n|\r/g, ' ').slice(0, 300));
             return { checked: false, pwned: COMMON.has(String(password || '').toLowerCase()), count: 0, mode: selectedMode, error: error.message };
         }
         const unavailable = new Error('Password safety checking is temporarily unavailable. Try again shortly.');
