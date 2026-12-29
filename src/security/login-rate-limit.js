@@ -49,6 +49,17 @@ async function consumeLoginAttempt(identifier, options = {}) {
     };
 }
 
+async function currentAttempts(identifier, options = {}) {
+    const secret = options.secret || process.env.SESSION_SECRET || '';
+    if (!secret) throw new Error('SESSION_SECRET is required for login rate limiting');
+    const windowMs = Number(options.windowMs || DEFAULT_WINDOW_MS);
+    const result = await query(`
+        SELECT attempt_count FROM login_rate_limits
+        WHERE bucket_key=$1 AND window_started_at > NOW() - ($2::bigint * INTERVAL '1 millisecond')
+    `, [bucketKey(identifier, secret), windowMs]);
+    return Number(result.rows[0]?.attempt_count || 0);
+}
+
 async function pruneLoginRateLimits(options = {}) {
     const olderThanMs = Number(options.olderThanMs || 24 * 60 * 60 * 1000);
     if (!Number.isFinite(olderThanMs) || olderThanMs < DEFAULT_WINDOW_MS) {
@@ -67,5 +78,6 @@ module.exports = {
     DEFAULT_MAX_ATTEMPTS,
     bucketKey,
     consumeLoginAttempt,
+    currentAttempts,
     pruneLoginRateLimits
 };

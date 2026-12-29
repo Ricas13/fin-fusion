@@ -6,6 +6,8 @@ const { query, transaction } = require('../db');
 const { keyFromEnv, encryptWithEnv, decryptWithEnv } = require('../security/purpose-crypto');
 const runtimeSettings = require('../platform/runtime-settings');
 const totp = require('./totp');
+const knownDevice = require('./known-device');
+const loginAttackAlert = require('./login-attack-alert');
 
 const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(24).toString('hex'), 12);
 const FAILURE_LIMIT = Math.max(3, Math.min(10, Number(process.env.AUTH_FAILURE_LIMIT || 5)));
@@ -117,6 +119,10 @@ async function incrementFailureCounter(userId) {
     });
 }
 
+function isLocked(user) {
+    return Boolean(user?.locked_until && new Date(user.locked_until).getTime() > Date.now());
+}
+
 async function clearFailureCounter(userId) {
     await query(`
         UPDATE app_users
@@ -134,6 +140,7 @@ async function authenticateStaff(identity, password, req) {
     if (!user) {
         await bcrypt.compare(supplied, DUMMY_HASH);
         await recordEvent({ identityHint: cleanIdentity, eventType: 'login.password_failed', success: false, req });
+        void loginAttackAlert.observe(cleanIdentity);
         return null;
     }
 
@@ -143,15 +150,18 @@ async function authenticateStaff(identity, password, req) {
         return null;
     }
 
-    const now = Date.now();
-    if (user.locked_until && new Date(user.locked_until).getTime() > now) {
+    const locked = isLocked(user);
+    const device = await knownDevice.trusted(req, user);
+    if (locked && !device) {
         await recordEvent({ userId: user.id, identityHint: cleanIdentity, eventType: 'login.account_locked', success: false, req });
+        void loginAttackAlert.observe(cleanIdentity);
         return null;
     }
 
     const passwordOk = await bcrypt.compare(supplied, user.password_hash);
     if (!passwordOk) {
         const failure = await incrementFailureCounter(user.id);
+        await knownDevice.recordFailure(device);
         await recordEvent({
             userId: user.id,
             identityHint: cleanIdentity,
@@ -160,10 +170,12 @@ async function authenticateStaff(identity, password, req) {
             req,
             metadata: { failures: failure.failures }
         });
+        void loginAttackAlert.observe(cleanIdentity);
         return null;
     }
 
-    const needsTwoFactor = requiresTwoFactor(user);
+    // A lock set by failures elsewhere stays in force for everyone else.
+    const keepCounter = requiresTwoFactor(user) || locked;
     const updated = await query(`
         UPDATE app_users
         SET failed_login_count=CASE WHEN $2 THEN failed_login_count ELSE 0 END,
@@ -171,7 +183,7 @@ async function authenticateStaff(identity, password, req) {
             last_login_at=NOW(),updated_at=NOW()
         WHERE id=$1
         RETURNING session_version,last_login_at
-    `, [user.id, needsTwoFactor]);
+    `, [user.id, keepCounter]);
     user.session_version = updated.rows[0].session_version;
     user.last_login_at = updated.rows[0].last_login_at;
     await recordEvent({ userId: user.id, identityHint: cleanIdentity, eventType: 'login.password_accepted', success: true, req });
@@ -292,7 +304,9 @@ async function disableTotp(userId, currentPassword, req) {
 async function verifySecondFactor(userId, token, req) {
     const user = await getStaffById(userId);
     if (!user) return false;
-    if (user.locked_until && new Date(user.locked_until) > new Date()) {
+    const locked = isLocked(user);
+    const device = await knownDevice.trusted(req, user);
+    if (locked && !device) {
         await recordEvent({ userId, eventType: '2fa.challenge_locked', success: false, req });
         return false;
     }
@@ -326,11 +340,12 @@ async function verifySecondFactor(userId, token, req) {
     if (/^\d{6}$/.test(value.replace(/\s+/g, ''))) {
         const ok = totp.verifyTotp(secret, value);
         if (ok) {
-            await clearFailureCounter(userId);
+            if (!locked) await clearFailureCounter(userId);
             await recordEvent({ userId, eventType: '2fa.totp_accepted', success: true, req });
             return true;
         }
         const failure = await incrementFailureCounter(userId);
+        await knownDevice.recordFailure(device);
         await recordEvent({ userId, eventType: failure.locked ? '2fa.challenge_locked' : '2fa.totp_failed', success: false, req, metadata: { failures: failure.failures } });
         return false;
     }
@@ -349,11 +364,12 @@ async function verifySecondFactor(userId, token, req) {
     `, [userId, hash]);
     const ok = used.rowCount === 1;
     if (ok) {
-        await clearFailureCounter(userId);
+        if (!locked) await clearFailureCounter(userId);
         await recordEvent({ userId, eventType: '2fa.recovery_accepted', success: true, req });
         return true;
     }
     const failure = await incrementFailureCounter(userId);
+    await knownDevice.recordFailure(device);
     await recordEvent({ userId, eventType: failure.locked ? '2fa.challenge_locked' : '2fa.recovery_failed', success: false, req, metadata: { failures: failure.failures } });
     return false;
 }
