@@ -3,8 +3,8 @@
 const { query } = require('../db');
 const lifecyclePolicy = require('./jellyfin-lifecycle-policy');
 
-// Someone removed from the Free Server for inactivity can come straight back the first time. Being removed again within 90 days
-// means others were waiting for a place that was not used, so from then on there is a short wait after each removal.
+// Someone removed from the Free Server for inactivity can come straight back whenever a place is open. An administrator may set a
+// wait, in days, that applies from the second removal within 90 days. It is off by default.
 const LOOKBACK_DAYS = 90;
 const REMOVALS_BEFORE_WAIT = 2;
 

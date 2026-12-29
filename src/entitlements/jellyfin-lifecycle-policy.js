@@ -3,8 +3,8 @@
 const { query, transaction } = require('../db');
 
 const KEY = 'jellyfin_lifecycle_policy_v2';
-// reclaimCooldownDays: wait before a repeatedly removed customer can take another Free Server place (0 turns it off).
-const DEFAULTS = Object.freeze({ enabled: true, dryRun: false, reclaimCooldownDays: 7 });
+// reclaimCooldownDays: wait before a repeatedly removed customer can take another Free Server place (0, the default, means no wait).
+const DEFAULTS = Object.freeze({ enabled: true, dryRun: false, reclaimCooldownDays: 0 });
 const SAFE_UNCONFIGURED = Object.freeze({ enabled: false, dryRun: true });
 
 function bool(value, fallback = false) {

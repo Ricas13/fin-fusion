@@ -532,6 +532,35 @@ async function removeEligibleAccount(row, actorUserId) {
     );
 }
 
+// A removal that failed part-way leaves its hold for the retry. If the customer has met the requirement since, or an administrator has
+// protected them from automation, there is nothing left to retry: drop the hold, or it would keep blocking a place they may keep.
+async function releaseMetHolds(rows, globalCfg, actorUserId) {
+    const summary = { released: 0, failed: 0 };
+    const settled = row => row.already_held && (!row.usage_triggered || row.automation_protected);
+    for (const row of rows.filter(settled)) {
+        try {
+            summary.released += await provisioning.reconciliationLock.withCustomerReconciliationLock(row.customer_id, async () => {
+                const fresh = (await base.candidates(globalCfg, { customerId: row.customer_id }))
+                    .find(item => String(item.account_id) === String(row.account_id) && String(item.plan_id) === String(row.plan_id));
+                if (!fresh || !settled(fresh)) return 0;
+                return accessHolds.releaseHold({
+                    customerId: row.customer_id,
+                    type: base.HOLD_TYPE,
+                    sourceKey: `plan:${row.plan_id}`,
+                    actorUserId,
+                    resolutionReason: fresh.usage_triggered
+                        ? 'Customer protected from automation before the removal was completed'
+                        : 'Free Server requirement met before the removal was completed'
+                });
+            });
+        } catch (error) {
+            summary.failed += 1;
+            console.error('Free Server inactivity hold release failed:', { customerId: row.customer_id, error: String(error?.message || error).slice(0, 500) });
+        }
+    }
+    return summary;
+}
+
 async function runPlanRules({ actorUserId = null } = {}) {
     // Finish any older/partial inactivity removals where the Jellyfin identity
     // is already gone but the Free subscription was left behind by a previous
@@ -539,12 +568,19 @@ async function runPlanRules({ actorUserId = null } = {}) {
     const detachedFinalization = await finalizeDetachedRemovals({ actorUserId });
     const globalCfg = await lifecyclePolicy.get();
     if (!globalCfg.enabled) {
+        // Pausing removals must not keep someone blocked who has met the requirement. candidates() lists nobody while paused, so
+        // look past the pause here: this step only ever drops holds.
+        const releaseCfg = { ...globalCfg, enabled: true };
+        const metHolds = globalCfg.configurationMissing
+            ? { released: 0, failed: 0 }
+            : await releaseMetHolds(await base.candidates(releaseCfg), releaseCfg, actorUserId);
         return {
             processed: 0,
             eligible: 0,
             enforced: 0,
             wouldRemove: 0,
-            failed: Number(detachedFinalization.failed || 0),
+            failed: metHolds.failed + Number(detachedFinalization.failed || 0),
+            releasedHolds: metHolds.released,
             finalizedPlanClosures: detachedFinalization.finalized,
             dryRun: true,
             skipped: globalCfg.configurationMissing
@@ -570,6 +606,7 @@ async function runPlanRules({ actorUserId = null } = {}) {
     }
 
     const rows = await legacyGrace.applyLegacySafetyWindow(await base.candidates(globalCfg));
+    const metHolds = await releaseMetHolds(rows, globalCfg, actorUserId);
     const serverTelemetry = await refreshCandidateServers(rows);
     const eligible = eligibleOnReadyServers(rows, serverTelemetry);
     const unsafeEligible = rows.filter(
@@ -644,9 +681,10 @@ async function runPlanRules({ actorUserId = null } = {}) {
         eligible: eligible.length,
         enforced,
         wouldRemove,
-        failed: failed + warnings.failed + Number(detachedFinalization.failed || 0),
+        failed: failed + warnings.failed + metHolds.failed + Number(detachedFinalization.failed || 0),
         finalizedPlanClosures: detachedFinalization.finalized,
         warned: warnings.warned,
+        releasedHolds: metHolds.released,
         deferred,
         safetySkipped,
         warning,
@@ -691,6 +729,7 @@ module.exports = {
     finalEligibility,
     verifyRemoved,
     removeEligibleAccount,
+    releaseMetHolds,
     runPlanRules,
     run,
     base
