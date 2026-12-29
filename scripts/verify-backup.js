@@ -95,6 +95,21 @@ async function cleanupStaleVerificationDatabases(admin) {
     return dropped;
 }
 
+// PostgreSQL's own maintenance can briefly attach to a new database. This limited login may not
+// end that process, so wait for it to finish instead of leaving a copy of the data behind.
+async function dropDatabase(admin, databaseName, { attempts = 12, waitMs = 5000 } = {}) {
+    if (!/^captainfin_verify_[0-9a-f]{12}$/.test(databaseName)) throw new Error('Refusing to drop an unexpected database.');
+    for (let attempt = 1; ; attempt += 1) {
+        try {
+            await admin.query(`DROP DATABASE IF EXISTS ${databaseName}`);
+            return;
+        } catch (error) {
+            if (error.code !== '55006' || attempt >= attempts) throw error;
+            await new Promise(resolve => setTimeout(resolve, waitMs));
+        }
+    }
+}
+
 async function main() {
     requireBackupKey();
     const verifierBase = String(process.env.BACKUP_VERIFY_DATABASE_URL || '').trim();
@@ -169,10 +184,15 @@ async function main() {
         );
 
         const verify = new Client({ connectionString: verifyUrl });
-        await verify.connect();
-        const schema = await verify.query(`SELECT COUNT(*)::int n FROM information_schema.tables WHERE table_schema='public'`);
-        const migrations = await verify.query(`SELECT to_regclass('public.schema_migrations') present`);
-        await verify.end();
+        let schema, migrations;
+        try {
+            await verify.connect();
+            schema = await verify.query(`SELECT COUNT(*)::int n FROM information_schema.tables WHERE table_schema='public'`);
+            migrations = await verify.query(`SELECT to_regclass('public.schema_migrations') present`);
+        } finally {
+            // An open connection would stop the temporary database from being removed.
+            await verify.end().catch(() => {});
+        }
         if (Number(schema.rows[0]?.n || 0) < 5 || !migrations.rows[0]?.present) {
             throw new Error('Restored database did not contain the expected CAPTAiNFiN schema.');
         }
@@ -187,7 +207,7 @@ async function main() {
         if (created) {
             try {
                 if (!admin._connected) await admin.connect();
-                await admin.query(`DROP DATABASE IF EXISTS ${databaseName} WITH (FORCE)`);
+                await dropDatabase(admin, databaseName);
             } catch (error) {
                 console.warn('Temporary verification database cleanup failed:', error.message);
             }

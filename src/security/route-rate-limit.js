@@ -2,6 +2,7 @@
 
 const crypto = require('crypto');
 const { query } = require('../db');
+const networkIdentity = require('../access/network-identity');
 
 const memoryBuckets = new Map();
 const MEMORY_BUCKET_MAX = 10000;
@@ -27,7 +28,9 @@ function requestIdentity(req, explicitIdentity = null) {
         return hashIdentity(`explicit:${String(supplied).trim()}`);
     }
     const authenticated = req.session?.authUserId || req.session?.customerUserId || req.session?.customerId || null;
-    const fallback = req.sessionID || req.ip || req.socket?.remoteAddress || 'unknown';
+    // Signed-out visitors are counted by network: a session id changes as soon as cookies are cleared.
+    const address = networkIdentity.requestAddress(req);
+    const fallback = networkIdentity.networkDescriptor(address)?.canonical || req.ip || req.socket?.remoteAddress || req.sessionID || 'unknown';
     const raw = authenticated ? `user:${authenticated}` : `request:${fallback}`;
     return hashIdentity(raw);
 }

@@ -88,6 +88,7 @@ function titleFor(eventType, fallbackSubject, payload = {}) {
         'customer.service.inactive': 'Free Server place ended',
         'customer.service.expired': 'Customer access removed',
         'server.offline': 'Server offline',
+        'security.login.attack': 'Admin sign-in under attack',
         'commercial.discount.redeemed': 'Discount redeemed',
         'customer.claimed': 'Imported account claimed',
         'support.ticket.needs_staff': 'New support ticket',
@@ -99,7 +100,7 @@ function titleFor(eventType, fallbackSubject, payload = {}) {
 function toneFor(eventType) {
     if (/payment\.received|subscription\.activated|service\.provisioned|discount\.redeemed|customer\.claimed/.test(eventType)) return 'default';
     if (/renewal_failed|expiring/.test(eventType)) return 'warn';
-    if (/offline|suspended|removed|disabled|inactive|expired|failed|chargeback|disput/.test(eventType)) return 'bad';
+    if (/offline|suspended|removed|disabled|inactive|expired|failed|chargeback|disput|attack/.test(eventType)) return 'bad';
     return 'default';
 }
 

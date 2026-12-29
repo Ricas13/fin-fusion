@@ -1,5 +1,12 @@
+# Set CONTAINER_LOG_DRIVER=journald to keep container logs when a deployment replaces the containers.
+x-logging: &logging
+  driver: ${CONTAINER_LOG_DRIVER:-json-file}
+  options:
+    tag: "{{.Name}}"
+
 services:
   migrate:
+    logging: *logging
     image: ${CAPTAINFIN_IMAGE:-captainfin:current}
     pull_policy: never
     restart: "no"
@@ -19,6 +26,7 @@ services:
       - ALL
 
   app:
+    logging: *logging
     image: ${CAPTAINFIN_IMAGE:-captainfin:current}
     pull_policy: never
     build: .
@@ -129,6 +137,7 @@ services:
       - ALL
 
   automation-worker:
+    logging: *logging
     image: ${CAPTAINFIN_IMAGE:-captainfin:current}
     pull_policy: never
     container_name: captainfin-automation
@@ -200,6 +209,7 @@ services:
       - ALL
 
   activity-worker:
+    logging: *logging
     image: ${CAPTAINFIN_IMAGE:-captainfin:current}
     pull_policy: never
     container_name: captainfin-activity
@@ -251,6 +261,7 @@ services:
       - ALL
 
   backup-worker:
+    logging: *logging
     image: ${CAPTAINFIN_IMAGE:-captainfin:current}
     pull_policy: never
     container_name: captainfin-backup
@@ -307,6 +318,7 @@ services:
       - ALL
 
   recovery-tools:
+    logging: *logging
     image: ${CAPTAINFIN_IMAGE:-captainfin:current}
     pull_policy: never
     profiles: ["recovery"]
@@ -342,7 +354,8 @@ services:
       - ALL
 
   postgres:
-    image: postgres:17.10-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
+    logging: *logging
+    image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     container_name: captainfin-postgres
     restart: unless-stopped
     cpu_shares: ${POSTGRES_CPU_SHARES:-2048}

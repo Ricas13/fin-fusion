@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:17.10-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
+        image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
         env:
           POSTGRES_USER: steamfusion
           POSTGRES_PASSWORD: steamfusion
@@ -137,7 +137,7 @@ jobs:
       - name: Verify generated schema contains no retired product vocabulary
         shell: bash
         run: |
-          docker run --rm --network host postgres:17.10-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193 \
+          docker run --rm --network host postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325 \
             pg_dump "$DATABASE_URL" --no-owner --no-privileges --inserts \
             --exclude-table=schema_migrations \
             --exclude-table=user_sessions \

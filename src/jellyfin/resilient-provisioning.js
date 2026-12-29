@@ -12,6 +12,7 @@ const subscriptionExpiry = require('../entitlements/subscription-expiry');
 const desiredAccessState = require('../entitlements/customer-access-desired-state');
 const libraryPolicy = require('./account-library-policy');
 const discordRoles = require('../integrations/discord-roles');
+const runHistory = require('./provisioning-run-history');
 const mediaReconciliation = require('./media-service-reconciliation');
 const planServers = require('./plan-servers');
 const customerServerChoice = require('./customer-server-choice');
@@ -424,17 +425,14 @@ async function reconcileLane(customerId, entitlement, lane, accounts, { makePrim
     }
 
     await disableAccounts(laneAccounts.filter(old => old.id !== account.id));
-    await query(`
-        INSERT INTO audit_log(action,entity_type,entity_id,metadata)
-        VALUES('entitlement.reconcile_lane','customer',$1,$2::jsonb)
-    `, [customerId, JSON.stringify({
+    await runHistory.recordLaneOutcome(customerId, {
         lane,
         subscriptionId: entitlement.subscription_id,
         planCode: entitlement.contract_plan_code || entitlement.code,
         serverId: account.server_id,
         forcedServerId: entitlement.admin_forced_server_id || null,
         jellyfinAccountId: account.id
-    })]);
+    });
     return { active: true, blocked: false, entitlement, account, effective };
 }
 
@@ -448,6 +446,7 @@ async function recordRun(customerId, subscriptionId, fn) {
     try {
         const value = await fn();
         await query(`UPDATE provisioning_runs SET status='succeeded',completed_at=NOW() WHERE id=$1`, [id]);
+        await runHistory.collapseRoutineSuccess(id);
         return value;
     } catch (error) {
         await query(`

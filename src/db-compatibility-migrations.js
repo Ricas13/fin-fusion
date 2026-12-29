@@ -28,7 +28,9 @@ const REPEATABLE_COMPATIBILITY_MIGRATIONS = new Set([
   '20261225123000_keep_watch_history.sql',
   '20261225124000_watchdog_alerts.sql',
   '20261225125000_remove_retired_paypal_history_job.sql',
-  '20261225126000_faster_customer_lookups.sql'
+  '20261225126000_faster_customer_lookups.sql',
+  '20261229123000_keep_recent_security_history.sql',
+  '20261229123100_admin_sign_in_alerts.sql'
 ]);
 
 // Database functions the application calls that only a repeatable migration

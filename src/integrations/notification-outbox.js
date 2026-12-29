@@ -55,6 +55,11 @@ async function quarantineStaleSending(){const r=await query(`UPDATE notification
 async function claim(limit=25){return transaction(async client=>{const rows=await client.query(`SELECT id,channel,message_type,event_type,destination,payload,payload_encrypted,dedupe_key,attempts FROM notification_outbox WHERE channel<>'email' AND status IN('pending','failed') AND next_attempt_at<=NOW() ORDER BY next_attempt_at,created_at LIMIT $1 FOR UPDATE SKIP LOCKED`,[Math.max(1,Math.min(100,Number(limit)||25))]);if(!rows.rowCount)return[];await client.query(`UPDATE notification_outbox SET status='sending',last_attempt_at=NOW(),attempts=attempts+1,updated_at=NOW() WHERE id=ANY($1::uuid[])`,[rows.rows.map(r=>r.id)]);return rows.rows})}
 function retryAt(attempt){const seconds=Math.min(3600,Math.max(30,30*Math.pow(2,Math.max(0,Number(attempt||1)-1))));return new Date(Date.now()+seconds*1000)}
 async function delivered(id){await query(`UPDATE notification_outbox SET status='sent',sent_at=NOW(),last_error=NULL,updated_at=NOW() WHERE id=$1 AND status='sending'`,[id])}
+// Discord refuses a direct message for good when the person has left every shared server or blocks messages.
+function undeliverableDirectMessage(row,error){if(row.channel!=='discord'||Number(error?.status)!==403||!row.destination)return false;let code=0;try{code=Number(JSON.parse(String(error.responseBody||'')).code)}catch(_){return false}return code===50278||code===50007}
+// Admins are left alone: a broken alert channel has to stay visible.
+async function isAdminDestination(row){return(await query(`SELECT 1 FROM admin_communication_preferences WHERE discord_user_id=$1 LIMIT 1`,[row.destination])).rowCount>0}
+async function undeliverable(row){await query(`UPDATE notification_outbox SET status='cancelled',next_attempt_at=NOW(),last_error=$2,updated_at=NOW() WHERE id=$1`,[row.id,'Not delivered: this person no longer shares a Discord server with the bot, or does not accept its messages.'])}
 async function failed(row,error){const attempts=Number(row.attempts||0)+1,dead=attempts>=8;await query(`UPDATE notification_outbox SET status=$2,next_attempt_at=$3,last_error=$4,updated_at=NOW() WHERE id=$1`,[row.id,dead?'dead':'failed',dead?new Date():retryAt(attempts),clean(error?.message||error,1000)])}
 async function uncertain(row,error){try{await query(`UPDATE notification_outbox SET status='dead',next_attempt_at=NOW(),last_error=$2,updated_at=NOW() WHERE id=$1 AND status='sending'`,[row.id,`${UNCERTAIN_DELIVERY_ERROR} Persistence error: ${clean(error?.message||error,700)}`.slice(0,1500)])}catch(writeError){console.error('Unable to quarantine uncertain notification delivery.',{id:row.id,error:clean(writeError?.message||writeError,700)})}return{uncertain:true}}
 async function deliverDue({limit=25}={}){
@@ -80,6 +85,7 @@ async function deliverDue({limit=25}={}){
             else if(row.channel==='discord')await sendDiscordStructured({destination:row.destination,text:payload?.text||row.message_type,message:payload.message,discordChannel:Boolean(payload?.discordChannel),allowEveryone:Boolean(payload?.allowEveryone)});
             else throw new Error(`Unsupported notification channel ${row.channel}`);
         }catch(error){
+            if(undeliverableDirectMessage(row,error)&&!await isAdminDestination(row)){await undeliverable(row);suppressed++;continue}
             await failed(row,error);
             failedCount++;
             continue;
@@ -92,4 +98,4 @@ async function deliverDue({limit=25}={}){
 }
 async function recent(limit=100){const r=await query(`SELECT id,channel,message_type,event_type,destination,status,attempts,last_attempt_at,sent_at,last_error,created_at FROM notification_outbox WHERE channel<>'email' ORDER BY created_at DESC LIMIT $1`,[Math.max(1,Math.min(500,Number(limit)||100))]);return r.rows}
 async function retry(id){const r=await query(`UPDATE notification_outbox SET status='pending',next_attempt_at=NOW(),last_error=NULL,updated_at=NOW() WHERE id=$1 AND channel<>'email' AND status IN('failed','dead','sending') RETURNING id`,[id]);return Boolean(r.rowCount)}
-module.exports={enqueueTelegram,enqueueDiscord,enqueueDiscordChannel,deliverDue,recent,retry,claim,quarantineStaleSending,encryptPayload,decryptPayload,structuredPayload,sendDiscordStructured,STALE_SENDING_MINUTES,UNCERTAIN_DELIVERY_ERROR};
+module.exports={enqueueTelegram,enqueueDiscord,enqueueDiscordChannel,deliverDue,recent,retry,claim,quarantineStaleSending,undeliverableDirectMessage,isAdminDestination,encryptPayload,decryptPayload,structuredPayload,sendDiscordStructured,STALE_SENDING_MINUTES,UNCERTAIN_DELIVERY_ERROR};

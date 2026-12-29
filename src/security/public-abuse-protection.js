@@ -163,8 +163,12 @@ async function verifyToken(token, remoteIp, { expectedAction = null } = {}) {
   }
 }
 
+function escapeAttribute(value) {
+  return String(value || '').replace(/[&<>"']/g, character => `&#${character.charCodeAt(0)};`);
+}
+
 function verificationFailure(path) {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Verification failed</title></head><body style="font-family:system-ui;background:#0b1220;color:#e5e7eb;display:grid;place-items:center;min-height:100vh"><main style="max-width:520px;padding:28px;background:#111827;border-radius:16px"><h1>Verification failed</h1><p>The anti-abuse verification was not accepted. Return to the form and try again.</p><p><a style="color:#7dd3fc" href="${path}">Return to form</a></p></main></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Verification failed</title></head><body style="font-family:system-ui;background:#0b1220;color:#e5e7eb;display:grid;place-items:center;min-height:100vh"><main style="max-width:520px;padding:28px;background:#111827;border-radius:16px"><h1>Verification failed</h1><p>The anti-abuse verification was not accepted. Return to the form and try again.</p><p><a style="color:#7dd3fc" href="${escapeAttribute(path)}">Return to form</a></p></main></body></html>`;
 }
 
 async function middleware(req, res, next) {
