@@ -120,7 +120,11 @@ async function savedMediaPasswords() {
             VALUES($1,'jellyfin',$2,$3,$4,NOW(),$5,ARRAY['Films'],NOW()-make_interval(days=>$6),NOW()-make_interval(days=>$7))`, [customer, lane, name, recovery.encryptManagedPassword('old-secret'), server, removedDays, savedDays]);
         return customer;
     };
-    const account = (customer, lane) => query(`INSERT INTO jellyfin_accounts(customer_id,server_id,jellyfin_user_id,jellyfin_username,access_lane) VALUES($1,$2,$3,$3,$4)`, [customer, server, unique('remote'), lane]);
+    const account = async (customer, lane, purpose = 'jellyfin') => {
+        const row = (await query(`INSERT INTO jellyfin_accounts(customer_id,server_id,jellyfin_user_id,jellyfin_username,access_lane,account_purpose) VALUES($1,$2,$3,$3,$4,$5) RETURNING *`, [customer, server, unique('remote'), lane, purpose])).rows[0];
+        if (purpose === 'jellyfin') await query(`UPDATE customer_media_access_recovery SET last_account_id=COALESCE(last_account_id,$2) WHERE customer_id=$1`, [customer, row.id]);
+        return row;
+    };
     const password = async (customer, lane = 'primary') => (await recovery.recoveryForCreation(customer, { id: server }, lane)).password;
     try {
         const longGone = await person('long-gone', { removedDays: 91 });
@@ -130,11 +134,18 @@ async function savedMediaPasswords() {
         const restored = await person('restored-without-bookkeeping', { removedDays: 200 });
         await account(restored, 'primary');
         const otherLane = await person('other-lane', { removedDays: 200, lane: 'free' });
+        await query(`UPDATE customer_media_access_recovery SET last_account_id=gen_random_uuid() WHERE customer_id=$1`, [otherLane]);
         await account(otherLane, 'primary');
+        const moved = await person('moved-to-another-lane', {});
+        await account(moved, 'free');
+        const hidden = await person('only-a-hidden-account', { removedDays: 200 });
+        await account(hidden, 'primary', 'stremio_internal');
+        const returning = await person('returning-now', { removedDays: 200 });
+        await query(`INSERT INTO jellyfin_account_creation_intents(customer_id,server_id,username) VALUES($1,$2,$3)`, [returning, server, unique('returning')]);
         const unmarked = await person('gone-without-a-date', {});
 
         const result = await retention.run();
-        assert.strictEqual(result.classes.saved_media_passwords.deleted, 3);
+        assert.strictEqual(result.classes.saved_media_passwords.deleted, 4);
         const saved = await recovery.recoveryForCreation(longGone, { id: server }, 'primary');
         assert.strictEqual(saved.password, null, 'the password is forgotten after 90 days');
         assert.strictEqual(saved.credentialRecoveryFailed, false);
@@ -142,10 +153,28 @@ async function savedMediaPasswords() {
         assert.deepStrictEqual(saved.selectedLibraryNames, ['Films']);
         assert.strictEqual(await password(otherLane, 'free'), null, 'an account in another lane does not keep it');
         assert.strictEqual(await password(unmarked), null, 'a removal without a date does not keep it forever');
-        for (const kept of [recent, current, restored]) assert.strictEqual(await password(kept), 'old-secret');
+        assert.strictEqual(await password(hidden), null, 'a hidden internal account does not keep it');
+        for (const kept of [recent, current, restored, moved, returning]) assert.strictEqual(await password(kept), 'old-secret');
         const audit = await query(`SELECT metadata->>'deleted' deleted FROM audit_log WHERE action='data.retention.batch' AND entity_id='saved_media_passwords' ORDER BY created_at DESC LIMIT 1`);
-        assert.strictEqual(audit.rows[0].deleted, '3');
+        assert.strictEqual(audit.rows[0].deleted, '4');
         assert.strictEqual((await retention.run()).classes.saved_media_passwords.deleted, 0);
+
+        // After a move the removal is recorded in the new lane; the old lane's password counts from that day.
+        await query(`DELETE FROM jellyfin_accounts WHERE customer_id=$1`, [moved]);
+        assert.strictEqual((await retention.run()).classes.saved_media_passwords.deleted, 0);
+        assert.strictEqual(await password(moved), 'old-secret');
+        const later = new Date(Date.now() + 91 * 86400000);
+        const run = await recovery.forgetExpiredPasswords({ cutoff: new Date(later.getTime() - 90 * 86400000), limit: 1 });
+        assert.strictEqual(run, 1, 'a batch never exceeds its limit');
+        await recovery.forgetExpiredPasswords({ cutoff: new Date(later.getTime() - 90 * 86400000) });
+        assert.strictEqual(await password(moved), null);
+
+        // The password was forgotten while the account was being created with it.
+        const midway = await person('midway', { removedDays: 200 });
+        const read = await recovery.recoveryForCreation(midway, { id: server }, 'primary');
+        assert.strictEqual((await retention.run()).classes.saved_media_passwords.deleted, 1);
+        assert.strictEqual(await recovery.markRestored(midway, await account(midway, 'primary'), { ...read, passwordUsed: true }), true);
+        assert.strictEqual(await password(midway), 'old-secret', 'the account and its saved password stay in step');
     } finally {
         await query('DELETE FROM jellyfin_accounts WHERE server_id=$1', [server]);
         await query('DELETE FROM customers WHERE id=ANY($1::uuid[])', [customers]);

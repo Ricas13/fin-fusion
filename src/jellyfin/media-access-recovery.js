@@ -125,13 +125,17 @@ async function markRestored(customerId, account, recovery) {
                last_account_id=$5,
                last_remote_user_id=$6,
                last_server_id=$7,
+               encrypted_password=COALESCE(encrypted_password,$8),
+               password_saved_at=CASE WHEN encrypted_password IS NULL AND $8::text IS NOT NULL THEN NOW() ELSE password_saved_at END,
                removed_at=NULL,
                removal_reason=NULL,
                last_restored_at=NOW(),
                restore_count=restore_count+1,
                updated_at=NOW()
          WHERE customer_id=$1 AND service_type=$2 AND access_lane=$3
-      `, [customerId, recovery.serviceType, recovery.lane, account.jellyfin_username || recovery.preferredUsername, account.id, account.jellyfin_user_id, account.server_id]);
+      `, [customerId, recovery.serviceType, recovery.lane, account.jellyfin_username || recovery.preferredUsername, account.id, account.jellyfin_user_id, account.server_id,
+        // Retention may have forgotten the password while the account was being created with it.
+        recovery.passwordUsed ? encryptManagedPassword(recovery.password) : null]);
     });
     return true;
   } catch (error) {
@@ -172,15 +176,27 @@ async function forgetExpiredPasswords({ cutoff, limit = 500 }) {
     WITH expired AS (
       SELECT r.customer_id,r.service_type,r.access_lane
         FROM customer_media_access_recovery r
+        -- An account can move between lanes. Its removal is then recorded in the other lane, under the same account.
+        CROSS JOIN LATERAL (
+          SELECT COALESCE(r.removed_at,(
+            SELECT MAX(moved.removed_at) FROM customer_media_access_recovery moved
+             WHERE moved.customer_id=r.customer_id AND moved.last_account_id=r.last_account_id
+          ),r.updated_at) removed_at
+        ) gone
        WHERE r.encrypted_password IS NOT NULL
-         AND COALESCE(r.removed_at,r.updated_at)<$1
+         AND gone.removed_at<$1
          AND NOT EXISTS (
            SELECT 1 FROM jellyfin_accounts ja JOIN jellyfin_servers js ON js.id=ja.server_id
-            WHERE ja.customer_id=r.customer_id
-              AND COALESCE(ja.access_lane,'primary')=r.access_lane
-              AND COALESCE(js.media_server_type,'jellyfin')=r.service_type
+            WHERE ja.customer_id=r.customer_id AND ja.account_purpose='jellyfin'
+              AND (ja.id=r.last_account_id
+                OR (COALESCE(ja.access_lane,'primary')=r.access_lane AND COALESCE(js.media_server_type,'jellyfin')=r.service_type))
          )
-       ORDER BY COALESCE(r.removed_at,r.updated_at)
+         -- The account is being created again right now.
+         AND NOT EXISTS (
+           SELECT 1 FROM jellyfin_account_creation_intents i
+            WHERE i.customer_id=r.customer_id AND i.updated_at>NOW()-INTERVAL '1 day'
+         )
+       ORDER BY gone.removed_at
        LIMIT $2
        FOR UPDATE OF r SKIP LOCKED
     ), forgotten AS (

@@ -36,7 +36,7 @@ The canonical configuration is `platform_settings.data_retention_v1`. Defaults a
 | `provisioning_runs` | 180 days | succeeded runs only; started/failed survive |
 | `customer_download_events` | 180 days | completed event history |
 | `stremio_stream_attribution` | 180 days | historical attribution records |
-| `saved_media_passwords` | 90 days after removal | only the saved password in `customer_media_access_recovery`, and only while the customer has no account in that lane; username, libraries and history survive |
+| `saved_media_passwords` | 90 days after removal | only the saved password in `customer_media_access_recovery`, and only while that account no longer exists; username, libraries and history survive |
 
 Expired `access_network_leases` are housekeeping rather than historical retention. They are removed in bounded batches by `cleanup_expired_access_network_leases()` using the existing `expires_at` index. Household/network admission policy is unchanged.
 

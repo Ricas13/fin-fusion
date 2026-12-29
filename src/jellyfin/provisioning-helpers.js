@@ -409,6 +409,7 @@ async function createJellyfinAccount(customerId, server, effective, options = {}
   // have already been decided by the canonical allocator before this point.
   const saved = await recovery.recoveryForCreation(customerId, server, accessLane);
   const recoveredManagedPasswordUsed = Boolean(saved.password && !options.bootstrapPassword);
+  saved.passwordUsed = recoveredManagedPasswordUsed;
   const creationEffective = effectiveWithRecoveredLibraries(effective, saved);
   const reservedServer = await reservePlacement(customerId, server, { allowOverCapacity: Boolean(options.allowOverCapacity) });
   let account;
@@ -425,7 +426,8 @@ async function createJellyfinAccount(customerId, server, effective, options = {}
     throw error;
   }
 
-  if (saved.found) {
+  // A hidden internal account is not the customer coming back.
+  if (saved.found && !options.internalAccount) {
     account.recovery_restored = Boolean(await recovery.markRestored(customerId, account, saved));
     account.recovery_had_managed_password = recoveredManagedPasswordUsed;
   }
