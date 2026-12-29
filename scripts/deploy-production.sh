@@ -115,20 +115,23 @@ YAML
   fi
   compose_files+=(-f "$rollback_override")
 
+  local recreated=1 ready=1 restored_app
   docker compose "${compose_files[@]}" up -d --no-deps --no-build --force-recreate \
-    "${rollback_services[@]}" || return 1
+    "${rollback_services[@]}" || recreated=0
 
   if [[ "$app_recreated" == 1 ]]; then
-    restored_app="$(compose_service_container app)"
+    restored_app="$(compose_service_container app)" || return 1
     [[ -n "$restored_app" ]] || return 1
-    wait_container_http_ready "$restored_app" 90 2 || return 1
-    verify_portal_routes_in_container "$restored_app" || return 1
-    # Compose only knows the networks in its own file. The proxy network comes from the container that was live before.
+    if [[ "$recreated" == 1 ]]; then wait_container_http_ready "$restored_app" 90 2 || ready=0; fi
+    # Compose only knows the networks in its own file. The proxy network comes from the container that was live before, and it is
+    # attached even when the container is not ready yet, so the store is reachable as soon as it recovers.
     connect_container_networks "$restored_app" "$previous_app_networks" || return 1
+    [[ "$recreated" == 1 && "$ready" == 1 ]] || return 1
     sleep 2
     verify_portal_routes_in_container "$restored_app" || return 1
     printf 'Previous web and worker images restored. Database contents were not rolled back.\n' >&2
   else
+    [[ "$recreated" == 1 ]] || return 1
     printf 'Previous worker images restored; the previous web application remained serving throughout. Database contents were not rolled back.\n' >&2
   fi
 
@@ -235,8 +238,9 @@ done
 # Capture the currently running release before builds retag Compose images. These
 # immutable image IDs make application-only rollback possible without touching
 # the database when a release has no migration changes.
-if [[ "$existing_database" == 1 && -n "$(compose_service_container app)" ]]; then
-  previous_app_container="$(compose_service_container app)"
+# Looked up on its own line: a failed lookup must stop the deployment, not look like a first installation.
+if [[ "$existing_database" == 1 ]]; then previous_app_container="$(compose_service_container app)"; fi
+if [[ -n "$previous_app_container" ]]; then
   previous_app_networks="$(container_network_names "$previous_app_container")"
   previous_app_image="$(compose_service_image_id app)"
   previous_automation_image="$(compose_service_image_id automation-worker)"
@@ -283,7 +287,7 @@ log 'Applying migrations, runtime DB roles and administrator bootstrap'
 migration_started=1
 docker compose run --rm --no-deps migrate
 
-if [[ "$existing_database" == 1 && -n "$(compose_service_container app)" ]]; then
+if [[ -n "$previous_app_container" ]]; then
   log 'Proving the currently serving portal remains healthy on the migrated schema'
   previous_app_ready=0
   for _ in $(seq 1 30); do

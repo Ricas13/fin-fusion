@@ -75,14 +75,15 @@ container_network_names() {
 
 # Attach a container to every listed network it is not already on.
 connect_container_networks() {
-  local target="${1:?Target container is required}" wanted="${2:-}" network attached
+  local target="${1:?Target container is required}" wanted="${2:-}" network attached rc=0
   attached="$(container_network_names "$target")" || return
   while IFS= read -r network; do
     [[ -n "$network" ]] || continue
     if [[ $'\n'"$attached"$'\n' != *$'\n'"$network"$'\n'* ]]; then
-      docker network connect "$network" "$target" || return
+      docker network connect "$network" "$target" || rc=1
     fi
   done <<<"$wanted"
+  return "$rc"
 }
 
 # Copy network attachments from a known-live source onto a verified target.

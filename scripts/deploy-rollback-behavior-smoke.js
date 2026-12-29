@@ -18,6 +18,7 @@ docker() {
   if [[ "$1" == compose ]]; then
     case "$all" in
       *' ps --all --quiet '*)
+        if [[ "$SCENARIO" == first-listing-broken && "$last" == app ]]; then return 255; fi
         [[ -f "$STATE/$last" || "$last" == postgres ]] || return 0
         printf 'c-%s\\n' "$last"
         # The overlap copy is listed as well. A reader that has already gone away makes the listing fail, as it does in real Docker.
@@ -27,7 +28,8 @@ docker() {
       *' up -d '*)
         image=new
         if [[ "$all" == *captainfin-rollback* ]]; then [[ "$SCENARIO" != *rollback-broken ]] || return 1; image=old; fi
-        for service in ${SERVICES.join(' ')}; do [[ " $all " != *" $service "* ]] || { printf '%s' "$image" > "$STATE/$service"; printf 'shop\\n' > "$NETWORKS/$service"; }; done ;;
+        for service in ${SERVICES.join(' ')}; do [[ " $all " != *" $service "* ]] || { printf '%s' "$image" > "$STATE/$service"; printf 'shop\\n' > "$NETWORKS/$service"; }; done
+        if [[ "$image" == old && "$SCENARIO" == *start-reports-failure ]]; then return 1; fi ;;
       *' --name captainfin-candidate '*) printf new > "$STATE/captainfin-candidate"; printf 'shop\\n' > "$NETWORKS/captainfin-candidate" ;;
       *verify:production-acceptance*) [[ "$SCENARIO" != audit-broken ]] || return 1 ;;
     esac
@@ -46,7 +48,10 @@ docker() {
         *Networks*) cat "$NETWORKS/$name" ;;
         *) printf '[{"Config":{"Labels":{}}}]' ;;
       esac ;;
-    exec) name="\${2#c-}"; [[ "$SCENARIO" != "$name-unhealthy"* || "$(cat "$STATE/$name")" != new ]] || return 1 ;;
+    exec) name="\${2#c-}"; 
+      [[ "$SCENARIO" != "$name-unhealthy"* || "$(cat "$STATE/$name")" != new ]] || return 1
+      # The old release answers until it has been replaced once, then stays down.
+      [[ "$SCENARIO" != app-unhealthy+old-too || "$name" != app || "$(cat "$NETWORKS/app")" == *edge* ]] || return 1 ;;
     network) if grep -Fxq "$3" "$NETWORKS/$name"; then return 1; fi; printf '%s\\n' "$3" >> "$NETWORKS/$name" ;;
     rm) rm -f "$STATE/$name" ;;
   esac
@@ -57,7 +62,7 @@ flock() { return 0; }
 export -f docker sleep flock
 `;
 
-function deploy(scenario, { leftover = false } = {}) {
+function deploy(scenario, { leftover = false, firstInstall = false } = {}) {
     const dir = path.join(temp, scenario), state = path.join(dir, 'state'), networks = path.join(dir, 'networks');
     fs.mkdirSync(path.join(dir, 'scripts', 'lib'), { recursive: true });
     fs.mkdirSync(state);
@@ -65,7 +70,7 @@ function deploy(scenario, { leftover = false } = {}) {
     fs.writeFileSync(path.join(dir, '.env'), '# isolated test, no credentials\n');
     fs.writeFileSync(path.join(dir, 'scripts', 'prepare-production-env.js'), '');
     for (const file of ['scripts/deploy-production.sh', 'scripts/lib/compose-runtime.sh']) fs.copyFileSync(path.join(root, file), path.join(dir, file));
-    for (const service of SERVICES) {
+    for (const service of firstInstall ? [] : SERVICES) {
         fs.writeFileSync(path.join(state, service), 'old');
         fs.writeFileSync(path.join(networks, service), service === 'app' ? 'shop\nedge\n' : 'shop\n');
     }
@@ -97,6 +102,22 @@ try {
         assert.deepStrictEqual(failed.appNetworks, ['shop', 'edge'], `${scenario}: visitors must still reach the store through the proxy network`);
         assert.strictEqual(failed.output.match(/Attempting runtime rollback/g).length, 1, `${scenario}: the rollback runs once`);
     }
+
+    for (const scenario of ['app-unhealthy+old-too', 'app-unhealthy+start-reports-failure']) {
+        const down = deploy(scenario);
+        assert(!down.ok);
+        assert.match(down.output, /Automatic runtime rollback attempt failed; manual recovery is required/, scenario);
+        assert.deepStrictEqual(down.appNetworks, ['shop', 'edge'], `${scenario}: the restored store is reachable as soon as it recovers`);
+    }
+
+    const unlisted = deploy('first-listing-broken');
+    assert(!unlisted.ok, 'an unreadable container list must not be mistaken for a first installation');
+    assert.deepStrictEqual(unlisted.running, fleet('old'));
+    assert.deepStrictEqual(unlisted.appNetworks, ['shop', 'edge']);
+
+    const first = deploy('first-install', { firstInstall: true });
+    assert(first.ok, first.output);
+    assert.deepStrictEqual(first.running, fleet('new'));
 
     const blocked = deploy('leftover', { leftover: true });
     assert(!blocked.ok);
