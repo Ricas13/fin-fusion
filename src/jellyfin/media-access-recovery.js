@@ -165,6 +165,43 @@ async function setRemovalReason(customerId, account, reason) {
   `, [customerId, serviceType, lane, String(reason || 'Media account removed').slice(0, 500)]);
 }
 
+// A saved password lets a removed customer come back with the same sign-in. After the retention period only the password is
+// forgotten: the username, library choices and history stay, and a returning customer sets a new password.
+async function forgetExpiredPasswords({ cutoff, limit = 500 }) {
+  const result = await query(`
+    WITH expired AS (
+      SELECT r.customer_id,r.service_type,r.access_lane
+        FROM customer_media_access_recovery r
+       WHERE r.encrypted_password IS NOT NULL
+         AND COALESCE(r.removed_at,r.updated_at)<$1
+         AND NOT EXISTS (
+           SELECT 1 FROM jellyfin_accounts ja JOIN jellyfin_servers js ON js.id=ja.server_id
+            WHERE ja.customer_id=r.customer_id
+              AND COALESCE(ja.access_lane,'primary')=r.access_lane
+              AND COALESCE(js.media_server_type,'jellyfin')=r.service_type
+         )
+       ORDER BY COALESCE(r.removed_at,r.updated_at)
+       LIMIT $2
+       FOR UPDATE OF r SKIP LOCKED
+    ), forgotten AS (
+      UPDATE customer_media_access_recovery r
+         SET encrypted_password=NULL,password_saved_at=NULL,updated_at=NOW()
+        FROM expired e
+       WHERE r.customer_id=e.customer_id AND r.service_type=e.service_type AND r.access_lane=e.access_lane
+      RETURNING 1
+    ), counted AS (
+      SELECT COUNT(*)::int n FROM forgotten
+    ), recorded AS (
+      INSERT INTO audit_log(action,entity_type,entity_id,metadata)
+      SELECT 'data.retention.batch','data_retention','saved_media_passwords',
+             jsonb_build_object('class','saved_media_passwords','cutoff',$1::timestamptz,'batchLimit',$2::int,'deleted',n)
+        FROM counted WHERE n>0
+    )
+    SELECT n FROM counted
+  `, [cutoff, limit]);
+  return Number(result.rows[0]?.n || 0);
+}
+
 module.exports = {
   normalizeService,
   normalizeLane,
@@ -173,5 +210,6 @@ module.exports = {
   encryptManagedPassword,
   recordManagedPassword,
   markRestored,
-  setRemovalReason
+  setRemovalReason,
+  forgetExpiredPasswords
 };

@@ -107,6 +107,52 @@ async function watchHistory() {
     }
 }
 
+async function savedMediaPasswords() {
+    const retention = require('../src/automation/data-retention');
+    const recovery = require('../src/jellyfin/media-access-recovery');
+    assert.strictEqual((await retention.policy()).classes.savedMediaPasswordDays, 90);
+    const server = (await query(`INSERT INTO jellyfin_servers(name,slug,server_class,base_url,public_url,api_key_encrypted) VALUES($1,$1,'premium','http://media.invalid','http://media.invalid','test') RETURNING id`, [unique('saved-password')])).rows[0].id;
+    const customers = [];
+    const person = async (name, { removedDays = null, savedDays = 400, lane = 'primary' }) => {
+        const customer = (await query(`INSERT INTO customers(display_name,email) VALUES($1,$2) RETURNING id`, [name, `${unique(name)}@example.invalid`])).rows[0].id;
+        customers.push(customer);
+        await query(`INSERT INTO customer_media_access_recovery(customer_id,service_type,access_lane,preferred_username,encrypted_password,password_saved_at,last_server_id,selected_library_names,removed_at,updated_at)
+            VALUES($1,'jellyfin',$2,$3,$4,NOW(),$5,ARRAY['Films'],NOW()-make_interval(days=>$6),NOW()-make_interval(days=>$7))`, [customer, lane, name, recovery.encryptManagedPassword('old-secret'), server, removedDays, savedDays]);
+        return customer;
+    };
+    const account = (customer, lane) => query(`INSERT INTO jellyfin_accounts(customer_id,server_id,jellyfin_user_id,jellyfin_username,access_lane) VALUES($1,$2,$3,$3,$4)`, [customer, server, unique('remote'), lane]);
+    const password = async (customer, lane = 'primary') => (await recovery.recoveryForCreation(customer, { id: server }, lane)).password;
+    try {
+        const longGone = await person('long-gone', { removedDays: 91 });
+        const recent = await person('recent', { removedDays: 89 });
+        const current = await person('current', {});
+        await account(current, 'primary');
+        const restored = await person('restored-without-bookkeeping', { removedDays: 200 });
+        await account(restored, 'primary');
+        const otherLane = await person('other-lane', { removedDays: 200, lane: 'free' });
+        await account(otherLane, 'primary');
+        const unmarked = await person('gone-without-a-date', {});
+
+        const result = await retention.run();
+        assert.strictEqual(result.classes.saved_media_passwords.deleted, 3);
+        const saved = await recovery.recoveryForCreation(longGone, { id: server }, 'primary');
+        assert.strictEqual(saved.password, null, 'the password is forgotten after 90 days');
+        assert.strictEqual(saved.credentialRecoveryFailed, false);
+        assert.strictEqual(saved.preferredUsername, 'long-gone', 'a returning customer keeps the username');
+        assert.deepStrictEqual(saved.selectedLibraryNames, ['Films']);
+        assert.strictEqual(await password(otherLane, 'free'), null, 'an account in another lane does not keep it');
+        assert.strictEqual(await password(unmarked), null, 'a removal without a date does not keep it forever');
+        for (const kept of [recent, current, restored]) assert.strictEqual(await password(kept), 'old-secret');
+        const audit = await query(`SELECT metadata->>'deleted' deleted FROM audit_log WHERE action='data.retention.batch' AND entity_id='saved_media_passwords' ORDER BY created_at DESC LIMIT 1`);
+        assert.strictEqual(audit.rows[0].deleted, '3');
+        assert.strictEqual((await retention.run()).classes.saved_media_passwords.deleted, 0);
+    } finally {
+        await query('DELETE FROM jellyfin_accounts WHERE server_id=$1', [server]);
+        await query('DELETE FROM customers WHERE id=ANY($1::uuid[])', [customers]);
+        await query('DELETE FROM jellyfin_servers WHERE id=$1', [server]);
+    }
+}
+
 async function oldBackups() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'captainfin-retention-'));
     const previous = process.env.BACKUP_DIR;
@@ -210,6 +256,7 @@ runDbSmoke('reliability DB smoke', async () => {
     await attentionPage();
     await mediaServers();
     await watchHistory();
+    await savedMediaPasswords();
     await oldBackups();
     await watchdogMessage();
     await safetySuggestions();
