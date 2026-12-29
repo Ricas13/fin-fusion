@@ -398,6 +398,7 @@ async function candidates(globalCfg = null, { customerId = null } = {}) {
             has_playback: assessment.hasPlayback,
             admin_protected: adminProtected,
             eligible,
+            usage_triggered: usageTriggered,
             repairExistingHold: Boolean(row.already_held && eligible),
             triggers,
             reasons

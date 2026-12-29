@@ -120,13 +120,46 @@ const originalRequest = registry.request;
         assert.strictEqual(pendingHold.rowCount, 1, 'failed enforcement must leave exactly one inactivity hold for retry');
         assert.strictEqual(pendingHold.rows[0].released_at, null, 'failed deletion must keep the inactivity hold active until the retry can finish deletion and end the Free plan');
 
+        // Until that retry, the inactivity job alone may delete the account, because
+        // only it re-checks watch time and live playback. Entitlement
+        // reconciliation used to delete it here without checking either.
+        deleteShouldFail = false;
+        livePlayback = true;
+        await provisioning.reconcileCustomer(customerId);
+        livePlayback = false;
+        assert.strictEqual(deleteCalls, 1, 'reconciliation must not finish a failed inactivity removal');
+        assert.strictEqual((await query('SELECT COUNT(*)::int n FROM jellyfin_accounts WHERE id=$1', [accountId])).rows[0].n, 1, 'the account must survive reconciliation while the retry is pending');
+
+        // Still below the minimum and watching now: nothing is removed, and the retry stays pending.
+        const activeHolds = async () => (await query(`SELECT COUNT(*)::int n FROM customer_access_holds WHERE customer_id=$1 AND hold_type='inactivity_policy' AND released_at IS NULL`, [customerId])).rows[0].n;
+        livePlayback = true;
+        assert.strictEqual((await lifecycle.runPlanRules()).enforced, 0);
+        livePlayback = false;
+        assert.strictEqual(await activeHolds(), 1, 'an unmet requirement keeps the pending removal');
+
+        // The customer watches enough before the retry: the pending removal is dropped and access is whole again.
+        await query(`INSERT INTO playback_history(customer_id,server_id,jellyfin_account_id,playback_key,jellyfin_session_id,playback_method,progress_reported,started_at,last_seen_at,ended_at)
+            VALUES($1,$2,$3,$4,$4,'directplay',TRUE,NOW()-INTERVAL '50 minutes',NOW()-INTERVAL '5 minutes',NOW()-INTERVAL '5 minutes')`, [customerId, serverId, accountId, `met-${suffix}`]);
+        const met = await lifecycle.runPlanRules();
+        assert.strictEqual(met.enforced, 0, 'someone who met the requirement must not be removed');
+        assert.strictEqual(met.failed, 0);
+        assert.strictEqual(met.releasedHolds, 1, 'the pending removal must be dropped once the requirement is met');
+        assert.strictEqual(await activeHolds(), 0, 'no inactivity hold may outlive the reason for it');
+        assert.strictEqual((await subscriptionState.liveFreeJellyfinSubscription(customerId))?.blocked, false, 'Free access must be unblocked again');
+        assert.strictEqual(deleteCalls, 1, 'the account must never have been deleted');
+
+        // Back to an unused place, for the ordinary retry below.
+        await query('DELETE FROM playback_history WHERE customer_id=$1', [customerId]);
+        deleteShouldFail = true;
+        assert.strictEqual((await lifecycle.runPlanRules()).failed, 1);
+
         // Once the activity policy is breached there is no separate disabled
         // grace state. The successful retry removes the Jellyfin identity now.
         deleteShouldFail = false;
         const removed = await lifecycle.runPlanRules();
         assert.strictEqual(removed.enforced, 1, 'stale Free account should be removed directly');
         assert.strictEqual(removed.failed, 0, 'successful direct removal must complete without errors');
-        assert.strictEqual(deleteCalls, 2, 'retry must issue the second Jellyfin DELETE even while the Free account is server-pinned');
+        assert.strictEqual(deleteCalls, 3, 'retry must issue another Jellyfin DELETE even while the Free account is server-pinned');
         assert.strictEqual((await query('SELECT COUNT(*)::int n FROM jellyfin_accounts WHERE id=$1', [accountId])).rows[0].n, 0, 'Free Jellyfin mapping must be absent after successful remote deletion');
         assert.strictEqual((await query('SELECT COUNT(*)::int n FROM customers WHERE id=$1', [customerId])).rows[0].n, 1, 'portal customer must survive Jellyfin deletion');
         assert.strictEqual((await query('SELECT COUNT(*)::int n FROM subscriptions WHERE customer_id=$1', [customerId])).rows[0].n, 1, 'Free subscription history must survive Jellyfin deletion for audit/history');

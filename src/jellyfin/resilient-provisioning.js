@@ -345,9 +345,20 @@ async function recoverMissingLaneAccount(customerId, entitlement, lane, staleAcc
     return created;
 }
 
+// A Free place whose only blocker is the inactivity hold has a removal that did not finish, for example because Jellyfin timed out.
+// The inactivity job retries it after checking watch time and live playback again. Neither is checked here, so leave the account alone.
+async function awaitingInactivityRetry(customerId, entitlement, lane) {
+    if (lane !== 'free' || !entitlement?.blocked || entitlement.admin_jellyfin_removed || entitlement.admin_jellyfin_suppressed_by_primary) return false;
+    const blocking = (await accessHolds.activeHolds(customerId)).filter(hold => hold.hold_type !== 'payment_delinquency');
+    return blocking.length > 0 && blocking.every(hold => hold.hold_type === inactivityHoldReconciliation.HOLD_TYPE);
+}
+
 async function reconcileLane(customerId, entitlement, lane, accounts, { makePrimary = false } = {}) {
     const laneAccounts = accounts.filter(account => account.access_lane === lane);
     if (!entitlement || entitlement.blocked) {
+        if (await awaitingInactivityRetry(customerId, entitlement, lane)) {
+            return { active: false, blocked: true, entitlement, account: null };
+        }
         // A lane with no entitlement must not leave a Jellyfin identity behind.
         // Blocked is different: the plan still exists, so we retain the mapping
         // disabled for a reversible hold. "No plan" always converges to
