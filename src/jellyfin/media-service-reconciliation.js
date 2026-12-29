@@ -5,6 +5,7 @@ const core=require('./provisioning-helpers');
 const subscriptionState=require('../entitlements/subscription-state');
 const serviceCatalog=require('../catalog/service-catalog');
 const planServers=require('./plan-servers');
+const runHistory=require('./provisioning-run-history');
 const placement=require('./placement');
 const userCapacity=require('./user-capacity');
 const customerServerChoice=require('./customer-server-choice');
@@ -130,6 +131,7 @@ async function recordRun(customerId,subscriptionId,action,fn){
   try{
     const value=await fn();
     await query(`UPDATE provisioning_runs SET status='succeeded',completed_at=NOW() WHERE id=$1`,[id]);
+    await runHistory.collapseRoutineSuccess(id);
     return value;
   }catch(error){
     await query(`UPDATE provisioning_runs SET status='failed',detail=$2::jsonb,completed_at=NOW() WHERE id=$1`,[id,JSON.stringify({error:error.message,serviceType:action.split('_')[0]})]);
@@ -184,6 +186,13 @@ async function recoverMissingAccount(customerId,type,account,entitlement,effecti
 async function reconcileCustomer(customerId,serviceType){
   const type=normalizeService(serviceType);
   const entitlement=await entitlementFor(customerId,type);
+  if(!entitlement){
+    // Most customers never use this service: nothing to switch off means nothing to record.
+    const existing=await accountsFor(customerId,type);
+    if(!existing.some(account=>!account.disabled&&account.server_enabled)){
+      return{active:false,blocked:false,disabled:existing.length,serviceType:type,entitlement:null};
+    }
+  }
   return recordRun(customerId,entitlement?.subscription_id||null,`${type}_${entitlement?'reconcile':'disable'}`,async()=>{
     const accounts=await accountsFor(customerId,type);
     if(!entitlement||entitlement.blocked){
