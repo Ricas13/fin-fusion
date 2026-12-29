@@ -22,7 +22,7 @@ Free Server inactivity (`minimumPlaybackMinutes` in every `playbackWindowDays` p
 
 Periods are fixed and counted from the allocation start. They are not a rolling window and not anchored on the first play, because old history is pruned. A place is removed only when the last completed period plus the current one together hold less than the minimum, and never sooner than one full period after the first play. That total only grows within a period, so ageing playback cannot remove anyone, and meeting one period always leaves the whole next period to watch. The first-play rule applies only while there is no playback at all.
 
-If Jellyfin fails or times out during a removal, the `inactivity_policy` hold stays and only the inactivity job may finish it, after checking watch time and live playback again. Entitlement reconciliation leaves the account alone while that is the only blocker, and the hold is released if the customer meets the requirement first.
+If Jellyfin fails or times out during a removal, the `inactivity_policy` hold stays and only the inactivity job may finish it, after checking watch time and live playback again. Entitlement reconciliation leaves the account alone while that is the only blocker, and the hold is released if the customer meets the requirement, or is protected from automation, first. This release also runs while removals are paused.
 
 Rows recorded before the ledger existed keep wall-clock time (capped at `STREAM_POLICY_UNREPORTED_CREDIT_MINUTES` when no progress was reported), so historical customers are never removed on missing evidence. The ledger is on by default; set `PLAYBACK_ACCOUNTING_SHADOW_ENABLED=false` to disable it, which returns enforcement to wall-clock time for new sessions.
 

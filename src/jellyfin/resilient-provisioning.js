@@ -347,16 +347,18 @@ async function recoverMissingLaneAccount(customerId, entitlement, lane, staleAcc
 
 // A Free place whose only blocker is the inactivity hold has a removal that did not finish, for example because Jellyfin timed out.
 // The inactivity job retries it after checking watch time and live playback again. Neither is checked here, so leave the account alone.
-async function awaitingInactivityRetry(customerId, entitlement, lane) {
+async function awaitingInactivityRetry(customerId, entitlement, lane, laneAccounts) {
     if (lane !== 'free' || !entitlement?.blocked || entitlement.admin_jellyfin_removed || entitlement.admin_jellyfin_suppressed_by_primary) return false;
-    const blocking = (await accessHolds.activeHolds(customerId)).filter(hold => hold.hold_type !== 'payment_delinquency');
+    // Same scope as liveFreeJellyfinSubscription: a cleanup hold only blocks the Free lane on a server where it has an account.
+    const blocking = (await accessHolds.activeHolds(customerId)).filter(hold => hold.hold_type !== 'payment_delinquency'
+        && (hold.hold_type !== 'jellyfin_cleanup' || laneAccounts.some(account => hold.source_key === `server:${account.server_id}`)));
     return blocking.length > 0 && blocking.every(hold => hold.hold_type === inactivityHoldReconciliation.HOLD_TYPE);
 }
 
 async function reconcileLane(customerId, entitlement, lane, accounts, { makePrimary = false } = {}) {
     const laneAccounts = accounts.filter(account => account.access_lane === lane);
     if (!entitlement || entitlement.blocked) {
-        if (await awaitingInactivityRetry(customerId, entitlement, lane)) {
+        if (await awaitingInactivityRetry(customerId, entitlement, lane, laneAccounts)) {
             return { active: false, blocked: true, entitlement, account: null };
         }
         // A lane with no entitlement must not leave a Jellyfin identity behind.

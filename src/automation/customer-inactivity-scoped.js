@@ -532,22 +532,25 @@ async function removeEligibleAccount(row, actorUserId) {
     );
 }
 
-// A removal that failed part-way leaves its hold for the retry. If the customer has met the requirement since, there is nothing left
-// to retry: drop the hold, or it would keep blocking a place they have earned.
+// A removal that failed part-way leaves its hold for the retry. If the customer has met the requirement since, or an administrator has
+// protected them from automation, there is nothing left to retry: drop the hold, or it would keep blocking a place they may keep.
 async function releaseMetHolds(rows, globalCfg, actorUserId) {
     const summary = { released: 0, failed: 0 };
-    for (const row of rows.filter(item => item.already_held && !item.usage_triggered)) {
+    const settled = row => row.already_held && (!row.usage_triggered || row.automation_protected);
+    for (const row of rows.filter(settled)) {
         try {
             summary.released += await provisioning.reconciliationLock.withCustomerReconciliationLock(row.customer_id, async () => {
                 const fresh = (await base.candidates(globalCfg, { customerId: row.customer_id }))
                     .find(item => String(item.account_id) === String(row.account_id) && String(item.plan_id) === String(row.plan_id));
-                if (!fresh?.already_held || fresh.usage_triggered) return 0;
+                if (!fresh || !settled(fresh)) return 0;
                 return accessHolds.releaseHold({
                     customerId: row.customer_id,
                     type: base.HOLD_TYPE,
                     sourceKey: `plan:${row.plan_id}`,
                     actorUserId,
-                    resolutionReason: 'Free Server requirement met before the removal was completed'
+                    resolutionReason: fresh.usage_triggered
+                        ? 'Customer protected from automation before the removal was completed'
+                        : 'Free Server requirement met before the removal was completed'
                 });
             });
         } catch (error) {
@@ -565,12 +568,19 @@ async function runPlanRules({ actorUserId = null } = {}) {
     const detachedFinalization = await finalizeDetachedRemovals({ actorUserId });
     const globalCfg = await lifecyclePolicy.get();
     if (!globalCfg.enabled) {
+        // Pausing removals must not keep someone blocked who has met the requirement. candidates() lists nobody while paused, so
+        // look past the pause here: this step only ever drops holds.
+        const releaseCfg = { ...globalCfg, enabled: true };
+        const metHolds = globalCfg.configurationMissing
+            ? { released: 0, failed: 0 }
+            : await releaseMetHolds(await base.candidates(releaseCfg), releaseCfg, actorUserId);
         return {
             processed: 0,
             eligible: 0,
             enforced: 0,
             wouldRemove: 0,
-            failed: Number(detachedFinalization.failed || 0),
+            failed: metHolds.failed + Number(detachedFinalization.failed || 0),
+            releasedHolds: metHolds.released,
             finalizedPlanClosures: detachedFinalization.finalized,
             dryRun: true,
             skipped: globalCfg.configurationMissing

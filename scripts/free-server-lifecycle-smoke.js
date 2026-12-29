@@ -152,6 +152,31 @@ const originalRequest = registry.request;
         await query('DELETE FROM playback_history WHERE customer_id=$1', [customerId]);
         deleteShouldFail = true;
         assert.strictEqual((await lifecycle.runPlanRules()).failed, 1);
+        assert.strictEqual(deleteCalls, 2);
+
+        // A cleanup hold for another server does not block this place, so it must not let reconciliation delete the account either.
+        await query(`INSERT INTO customer_access_holds(customer_id,hold_type,source_key,reason) VALUES($1,'jellyfin_cleanup',$2,'test')`, [customerId, `server:${crypto.randomUUID()}`]);
+        await provisioning.reconcileCustomer(customerId);
+        assert.strictEqual(deleteCalls, 2, 'an unrelated cleanup hold must not finish the removal');
+        await query(`DELETE FROM customer_access_holds WHERE customer_id=$1 AND hold_type='jellyfin_cleanup'`, [customerId]);
+
+        // Any other blocker still removes the account through reconciliation.
+        await query(`INSERT INTO customer_access_holds(customer_id,hold_type,source_key,reason) VALUES($1,'admin_disabled','test','test')`, [customerId]);
+        await provisioning.reconcileCustomer(customerId).catch(() => {});
+        assert.strictEqual(deleteCalls, 3, 'an administrator hold must still be enforced by reconciliation');
+        await query(`DELETE FROM customer_access_holds WHERE customer_id=$1 AND hold_type<>'inactivity_policy'`, [customerId]);
+        await query('UPDATE jellyfin_accounts SET disabled=FALSE WHERE id=$1', [accountId]);
+
+        // Paused automation removes nobody, but it still frees a customer an administrator has since protected.
+        const setEnabled = enabled => query('UPDATE platform_settings SET setting_value=$2::jsonb WHERE setting_key=$1', [lifecyclePolicy.KEY, JSON.stringify({ enabled, dryRun: false })]);
+        await setEnabled(false);
+        assert.strictEqual((await lifecycle.runPlanRules()).releasedHolds, 0, 'pausing alone must not drop an unmet removal');
+        await query('UPDATE customers SET automation_protected=TRUE WHERE id=$1', [customerId]);
+        assert.strictEqual((await lifecycle.runPlanRules()).releasedHolds, 1, 'protection must drop the pending removal even while paused');
+        assert.strictEqual(await activeHolds(), 0);
+        await query('UPDATE customers SET automation_protected=FALSE WHERE id=$1', [customerId]);
+        await setEnabled(true);
+        assert.strictEqual((await lifecycle.runPlanRules()).failed, 1);
 
         // Once the activity policy is breached there is no separate disabled
         // grace state. The successful retry removes the Jellyfin identity now.
@@ -159,7 +184,7 @@ const originalRequest = registry.request;
         const removed = await lifecycle.runPlanRules();
         assert.strictEqual(removed.enforced, 1, 'stale Free account should be removed directly');
         assert.strictEqual(removed.failed, 0, 'successful direct removal must complete without errors');
-        assert.strictEqual(deleteCalls, 3, 'retry must issue another Jellyfin DELETE even while the Free account is server-pinned');
+        assert.strictEqual(deleteCalls, 5, 'retry must issue another Jellyfin DELETE even while the Free account is server-pinned');
         assert.strictEqual((await query('SELECT COUNT(*)::int n FROM jellyfin_accounts WHERE id=$1', [accountId])).rows[0].n, 0, 'Free Jellyfin mapping must be absent after successful remote deletion');
         assert.strictEqual((await query('SELECT COUNT(*)::int n FROM customers WHERE id=$1', [customerId])).rows[0].n, 1, 'portal customer must survive Jellyfin deletion');
         assert.strictEqual((await query('SELECT COUNT(*)::int n FROM subscriptions WHERE customer_id=$1', [customerId])).rows[0].n, 1, 'Free subscription history must survive Jellyfin deletion for audit/history');
