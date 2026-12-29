@@ -1,6 +1,7 @@
 'use strict';
 
 const { query } = require('../db');
+const mediaRecovery = require('../jellyfin/media-access-recovery');
 
 const DEFAULT_POLICY = Object.freeze({
     enabled: true,
@@ -16,7 +17,8 @@ const DEFAULT_POLICY = Object.freeze({
         streamPolicyEventDays: 90,
         provisioningRunDays: 180,
         downloadEventDays: 180,
-        stremioAttributionDays: 180
+        stremioAttributionDays: 180,
+        savedMediaPasswordDays: 90 // counted from the day the media account was removed
     })
 });
 
@@ -44,7 +46,7 @@ async function policy() {
     const raw = result.rows[0]?.setting_value || {};
     const classes = raw.classes || {};
     const normalized = {};
-    for (const [, key] of RETENTION_CLASSES) normalized[key] = boundedInteger(classes[key], DEFAULT_POLICY.classes[key], 1, 3650);
+    for (const key of Object.keys(DEFAULT_POLICY.classes)) normalized[key] = boundedInteger(classes[key], DEFAULT_POLICY.classes[key], 1, 3650);
     return {
         enabled: raw.enabled !== false,
         batchSize: boundedInteger(raw.batchSize, DEFAULT_POLICY.batchSize, 1, 1000),
@@ -67,6 +69,10 @@ async function run({ now = new Date() } = {}) {
         results[dataClass] = { deleted, cutoff: cutoff.toISOString() };
         processed += deleted;
     }
+    const cutoff = new Date(now.getTime() - configured.classes.savedMediaPasswordDays * 86400000);
+    const forgotten = await mediaRecovery.forgetExpiredPasswords({ cutoff, limit: configured.batchSize });
+    results.saved_media_passwords = { deleted: forgotten, cutoff: cutoff.toISOString() };
+    processed += forgotten;
     return { processed, failed: 0, networkLeasesDeleted, batchSize: configured.batchSize, classes: results };
 }
 

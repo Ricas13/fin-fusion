@@ -36,7 +36,7 @@ async function applyPolicy(account,effective,disabled=false){
   await registry.request(account.server_id,`/Users/${account.jellyfin_user_id}/Policy`,{method:'POST',body});if(disabled){policyReady.delete(key);clearPresence(account);}else{policyReady.add(key);markPresence(account);}return access;
 }
 async function createMapping(entitlement,server,effective){
-  const bootstrap=password(),account=await provisioning.createJellyfinAccount(entitlement.customer_id,server,effective,{preferredUsername:hiddenUsername(entitlement.customer_id),bootstrapPassword:bootstrap,makePrimary:false});
+  const bootstrap=password(),account=await provisioning.createJellyfinAccount(entitlement.customer_id,server,effective,{internalAccount:true,preferredUsername:hiddenUsername(entitlement.customer_id),bootstrapPassword:bootstrap,makePrimary:false});
   await query(`UPDATE jellyfin_accounts SET account_purpose='stremio_internal',is_primary=FALSE,password_setup_required=FALSE,disabled=FALSE,updated_at=NOW() WHERE id=$1`,[account.id]);account.account_purpose='stremio_internal';account.disabled=false;
   await applyPolicy(account,effective,false);const auth=await entitlements.authenticateRestrictedUser(server.id,account.jellyfin_username,bootstrap);if(String(auth.userId)!==String(account.jellyfin_user_id))throw new Error('Restricted media-server authentication returned the wrong user identity.');
   const encrypted=encryptWithEnv(auth.accessToken,entitlements.TOKEN_ENV,entitlements.TOKEN_PREFIX),encryptedPassword=encryptPlaybackPassword(bootstrap);
