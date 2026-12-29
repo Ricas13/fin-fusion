@@ -136,7 +136,7 @@ async function savedMediaPasswords() {
         const otherLane = await person('other-lane', { removedDays: 200, lane: 'free' });
         await query(`UPDATE customer_media_access_recovery SET last_account_id=gen_random_uuid() WHERE customer_id=$1`, [otherLane]);
         await account(otherLane, 'primary');
-        const moved = await person('moved-to-another-lane', {});
+        const moved = await person('moved-to-another-lane', { removedDays: 200 });
         await account(moved, 'free');
         const hidden = await person('only-a-hidden-account', { removedDays: 200 });
         await account(hidden, 'primary', 'stremio_internal');

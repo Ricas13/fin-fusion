@@ -178,10 +178,10 @@ async function forgetExpiredPasswords({ cutoff, limit = 500 }) {
         FROM customer_media_access_recovery r
         -- An account can move between lanes. Its removal is then recorded in the other lane, under the same account.
         CROSS JOIN LATERAL (
-          SELECT COALESCE(r.removed_at,(
+          SELECT COALESCE((
             SELECT MAX(moved.removed_at) FROM customer_media_access_recovery moved
              WHERE moved.customer_id=r.customer_id AND moved.last_account_id=r.last_account_id
-          ),r.updated_at) removed_at
+          ),r.removed_at,r.updated_at) removed_at
         ) gone
        WHERE r.encrypted_password IS NOT NULL
          AND gone.removed_at<$1
